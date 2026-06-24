@@ -23,11 +23,341 @@
     <div class="lightbox-backdrop"></div>
 
     <div class="lightbox-content">
-      <img id="lightbox-img" alt="" hidden>
-      <video id="lightbox-video" controls hidden playsinline></video>
+      <button class="lightbox-nav lightbox-prev" type="button" aria-label="Previous project">&lsaquo;</button>
+      <div class="lightbox-media-frame">
+        <img id="lightbox-img" alt="" hidden>
+        <video id="lightbox-video" controls hidden playsinline></video>
+        <div id="lightbox-dots" class="lightbox-dots" aria-label="Project image selector"></div>
+      </div>
+      <button class="lightbox-nav lightbox-next" type="button" aria-label="Next project">&rsaquo;</button>
     </div>
 
-    <div class="lightbox-hint" aria-hidden="true">Click outside the image to close</div>
+    <div class="lightbox-details" hidden>
+      <div class="lightbox-copy">
+        <h3 id="lightbox-title"></h3>
+        <p id="lightbox-desc"></p>
+      </div>
+      <div id="lightbox-actions" class="lightbox-actions"></div>
+      <div id="lightbox-count" class="lightbox-count" aria-live="polite"></div>
+    </div>
+
+    <div class="lightbox-hint" aria-hidden="true">Click outside the frame to close</div>
+  </div>
+
+  <div id="quoteModal" class="quote-modal" aria-hidden="true">
+    <div class="quote-backdrop"></div>
+
+    <div class="quote-panel">
+      <button class="quote-close" id="closeQuoteModal" type="button" aria-label="Close contact form">
+        &times;
+      </button>
+
+      <div class="quote-header">
+        <div>
+          <h2>Hire Me</h2>
+          <p class="quote-intro">
+            Have a project, website request, or question?<br>
+            Send me the details and I will follow up by email.
+          </p>
+        </div>
+      </div>
+
+      <div class="quote-process">
+        <h3>The Process</h3>
+
+        <ol>
+          <li><img src="img/icons/process-submit.png" alt="" aria-hidden="true"><span>Submit your details</span></li>
+          <li><img src="img/icons/mail.png" alt="" aria-hidden="true"><span>Open the email draft</span></li>
+          <li><img src="img/icons/send.png" alt="" aria-hidden="true"><span>Review and send</span></li>
+          <li><img src="img/icons/portfolio.png" alt="" aria-hidden="true"><span>I follow up</span></li>
+        </ol>
+      </div>
+
+      <div class="quote-top-grid">
+        <label class="quote-contact-type">
+          Contact Type
+          <span class="quote-select-wrap">
+            <img class="quote-field-icon" src="img/icons/contact-type.png" alt="" aria-hidden="true">
+            <select id="contactType">
+              <option>Web Design Request</option>
+              <option>Other</option>
+            </select>
+          </span>
+        </label>
+      </div>
+
+      <div class="quote-web-details">
+        <div class="quote-fields">
+          <label>
+            Project Type
+            <span class="quote-select-wrap">
+              <img class="quote-field-icon" src="img/icons/project-type.png" alt="" aria-hidden="true">
+              <select id="businessType">
+                <option value="">Select</option>
+                <option>Landing Page</option>
+                <option>Small Business Website</option>
+                <option>Portfolio Website</option>
+                <option>Restaurant Website</option>
+                <option>Creator Website</option>
+                <option>Custom Website</option>
+              </select>
+            </span>
+          </label>
+
+          <label>
+            Number of Pages
+            <span class="quote-select-wrap">
+              <img class="quote-field-icon" src="img/icons/pages.png" alt="" aria-hidden="true">
+              <select id="pagesNeeded">
+                <option value="">Select</option>
+                <option>1 Page</option>
+                <option>2-5 Pages</option>
+                <option>6-10 Pages</option>
+                <option>10+ Pages</option>
+              </select>
+            </span>
+          </label>
+
+          <label>
+            Timeline
+            <span class="quote-select-wrap">
+              <img class="quote-field-icon" src="img/icons/timeline.png" alt="" aria-hidden="true">
+              <select id="timelineNeeded">
+                <option value="">Select</option>
+                <option>No Rush</option>
+                <option>Within 30 Days</option>
+                <option>ASAP</option>
+              </select>
+            </span>
+          </label>
+        </div>
+
+        <div class="quote-checks">
+          <div class="quote-checks-title">I Already Have</div>
+
+          <label><input type="checkbox" id="hasDomain"> <img src="img/icons/contact-type.png" alt="" aria-hidden="true">
+            Domain Name</label>
+          <label><input type="checkbox" id="hasLogo"> <img src="img/icons/logo.png" alt="" aria-hidden="true">
+            Logo</label>
+          <label><input type="checkbox" id="hasImages"> <img src="img/icons/images.png" alt="" aria-hidden="true">
+            Images</label>
+          <label><input type="checkbox" id="hasContent"> <img src="img/icons/content.png" alt="" aria-hidden="true">
+            Written Content</label>
+          <label><input type="checkbox" id="hasExistingSite"> <img src="img/icons/existing-site.png" alt=""
+              aria-hidden="true"> Existing Website</label>
+        </div>
+      </div>
+
+      <div class="quote-description">
+        <label>
+          <span id="projectDescriptionLabel">Project Description</span>
+          <textarea id="projectDescription" rows="5" placeholder="Tell me about your project."></textarea>
+        </label>
+      </div>
+
+      <div class="quote-web-details quote-web-ranges">
+        <div class="quote-ranges">
+          <h3>Typical Project Ranges</h3>
+
+          <div class="quote-range-card">
+            <img class="quote-card-icon" src="img/icons/landing-page.png" alt="" aria-hidden="true">
+            <strong>Landing Page</strong>
+            <span>Starting around</span>
+            <b>$250+</b>
+          </div>
+
+          <div class="quote-range-card">
+            <img class="quote-card-icon" src="img/icons/business.png" alt="" aria-hidden="true">
+            <strong>Small Business Website</strong>
+            <span>Typically</span>
+            <b>$500-$1500</b>
+          </div>
+
+          <div class="quote-range-card">
+            <img class="quote-card-icon" src="img/icons/portfolio.png" alt="" aria-hidden="true">
+            <strong>Portfolio Website</strong>
+            <span>Typically</span>
+            <b>$500-$1500</b>
+          </div>
+
+          <div class="quote-range-card">
+            <img class="quote-card-icon" src="img/icons/custom.png" alt="" aria-hidden="true">
+            <strong>Custom Website</strong>
+            <span>&nbsp;</span>
+            <b>Quote Required</b>
+          </div>
+        </div>
+      </div>
+
+      <div class="quote-bottom-grid">
+        <div class="quote-result">
+          <div class="quote-label">
+            Estimated Project Category
+          </div>
+
+          <div id="quoteEstimate" class="quote-price">
+            Select options
+          </div>
+
+          <p>Final pricing depends on scope, content, timeline, and features.</p>
+        </div>
+
+        <div class="quote-terms-card">
+          <img src="img/icons/terms.png" alt="" aria-hidden="true">
+          <div>
+            <strong>Please review my terms</strong>
+            <p>By submitting this request, you agree to my project terms and conditions.</p>
+            <button type="button" id="openTermsModal">
+              View My Terms
+              <img src="img/icons/external.png" alt="" aria-hidden="true">
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <form id="quoteForm">
+        <button type="submit" class="quote-email-btn" id="quoteSubmitButton">
+          <img src="img/icons/send.png" alt="" aria-hidden="true">
+          Submit Request
+        </button>
+      </form>
+
+      <p class="quote-email-fallback">
+        Or email <a href="mailto:contact@nathanarcuri.com">contact@nathanarcuri.com</a>
+      </p>
+    </div>
+
+    <div id="termsModal" class="terms-modal" aria-hidden="true">
+      <div class="terms-panel">
+        <button class="terms-close" id="closeTermsModal" type="button" aria-label="Close terms">
+          &times;
+        </button>
+
+        <h2>Working Together</h2>
+
+        <p class="terms-intro">
+          A quick overview of how my web design projects work, what I need from you,
+          and what you receive when the project is complete.
+        </p>
+
+        <section class="terms-section">
+          <h3>Services</h3>
+          <ul>
+            <li>Small business websites</li>
+            <li>Portfolio websites</li>
+            <li>Landing pages</li>
+            <li>Personal and informational websites</li>
+            <li>Static websites</li>
+          </ul>
+        </section>
+
+        <section class="terms-section">
+          <h3>Project Requirements</h3>
+          <p>
+            Please be as detailed as possible when submitting a request. Helpful items include
+            reference websites, preferred colors, page ideas, content flow, logos, images,
+            written content, and examples of styles you like.
+          </p>
+        </section>
+
+        <section class="terms-section">
+          <h3>Process</h3>
+          <ol>
+            <li>Submit your project request.</li>
+            <li>I review the request and provide a quote.</li>
+            <li>A 50% deposit is required before work begins.</li>
+            <li>Development begins after approval and deposit.</li>
+            <li>A preview or video walkthrough may be provided.</li>
+            <li>One revision round is included.</li>
+            <li>Final payment is collected.</li>
+            <li>The finished website files are delivered as a ZIP archive.</li>
+          </ol>
+        </section>
+
+        <section class="terms-section">
+          <h3>Payment</h3>
+          <p>
+            I currently accept payment through Cash App, Venmo, and Zelle.
+          </p>
+          <ul>
+            <li>50% deposit required before work begins.</li>
+            <li>Remaining 50% due before final file delivery.</li>
+            <li>Deposits are non-refundable once work has begun.</li>
+            <li>Final files are not delivered until full payment is received.</li>
+          </ul>
+        </section>
+
+        <section class="terms-section">
+          <h3>Revisions</h3>
+          <p>
+            Each project includes one complimentary revision round. This covers reasonable
+            changes to layout, colors, content placement, and overall presentation.
+          </p>
+
+          <p>
+            Additional revision rounds, major redesigns, new pages, new features, or major
+            scope changes may require a separate quote.
+          </p>
+        </section>
+
+        <section class="terms-section">
+          <h3>Client Responsibilities</h3>
+          <ul>
+            <li>Provide logos, images, photography, written content, and business information.</li>
+            <li>Provide reference websites or style examples when available.</li>
+            <li>Respond in a reasonable timeframe to keep the project moving.</li>
+            <li>Understand that missing content may delay the project.</li>
+          </ul>
+        </section>
+
+        <section class="terms-section">
+          <h3>Logos, Hosting, and Domains</h3>
+          <p>
+            Basic logo assistance may be available, but web design is my primary service.
+            Logo work is not a full branding package.
+          </p>
+
+          <p>
+            Clients keep ownership of their domain names and hosting accounts. I can assist
+            with domain, hosting, and setup guidance when needed, but ongoing hosting
+            management is not included unless separately agreed upon.
+          </p>
+        </section>
+
+        <section class="terms-section">
+          <h3>Delivery and Ownership</h3>
+          <p>
+            After final payment, the completed website is delivered as a ZIP archive.
+            Deliverables may include HTML files, CSS files, JavaScript files, images,
+            and assets used in the project.
+          </p>
+
+          <p>
+            Upon final payment, ownership of the completed website transfers to the client.
+            Clients may host, modify, and use the delivered website files as they see fit.
+          </p>
+        </section>
+
+        <section class="terms-section">
+          <h3>Additional Policies</h3>
+          <ul>
+            <li>Standard projects do not include ongoing maintenance.</li>
+            <li>Websites are built for modern browsers and responsive desktop, tablet, and mobile use.</li>
+            <li>I may display completed work in my portfolio unless otherwise agreed in writing.</li>
+            <li>I reserve the right to decline projects involving illegal activity, scams, hate content, adult content,
+              gambling, or anything I am not comfortable taking on.</li>
+          </ul>
+        </section>
+
+        <section class="terms-section">
+          <h3>Questions</h3>
+          <p>
+            If you have questions about these policies, please ask before work begins.
+            Clear expectations make the project smoother for everyone.
+          </p>
+        </section>
+      </div>
+    </div>
   </div>
 
   <div class="wrapper">
@@ -41,8 +371,13 @@
         <div class="site-hero-right">
           <div class="site-links">
             <a href="https://github.com/nathanarcuri-hub" target="_blank" rel="noopener noreferrer">GitHub</a>
+
             <a href="https://www.linkedin.com/in/nathan-arcuri-17a622193/" target="_blank"
               rel="noopener noreferrer">LinkedIn</a>
+
+            <button class="hire-btn" id="openQuoteModal" type="button">
+              Hire Me
+            </button>
           </div>
         </div>
       </div>
@@ -83,6 +418,7 @@
               <div class="projects-topbar">
                 <div class="projects-heading-row">
                   <h2 id="projects">Projects</h2>
+                  <button class="btn explore-work-btn" id="exploreWorkButton" type="button">Explore</button>
                 </div>
 
                 <div class="project-filters" aria-label="Project filters">
@@ -106,7 +442,8 @@
 
                     <div class="project-grid">
 
-                      <article class="project-card">
+                      <article class="project-card"
+                        data-gallery="img/projects/student-portfolio-v1.png|img/projects/student-portfolio-v05.png">
                         <a class="project-thumb lightbox-trigger" href="img/projects/student-portfolio-v1.png"
                           aria-label="Open Student Portfolio">
                           <img src="img/projects/student-portfolio-v1.png" alt="Screenshot of Student Portfolio"
@@ -126,11 +463,12 @@
                         </div>
                       </article>
 
-                      <article class="project-card">
-                        <a class="project-thumb lightbox-trigger" href="img/projects/DeathMachineWebsite.png"
+                      <article class="project-card"
+                        data-gallery="img/projects/DeathMachineWebsite_1.png|img/projects/DeathMachineWebsite_2.png|img/projects/DeathMachineWebsite_3.png|img/projects/DeathMachineWebsite_4.png|img/projects/DeathMachineWebsite_5.png">
+                        <a class="project-thumb lightbox-trigger" href="img/projects/DeathMachineWebsite_1.png"
                           aria-label="Open Death Machine project">
-                          <img src="img/projects/DeathMachineWebsite.png" alt="Screenshot of Death Machine band website"
-                            loading="lazy">
+                          <img src="img/projects/DeathMachineWebsite_1.png"
+                            alt="Screenshot of Death Machine band website" loading="lazy">
                         </a>
                         <div class="project-body">
                           <h3 class="project-title">Death Machine Band Website</h3>
@@ -166,10 +504,11 @@
                         </div>
                       </article>
 
-                      <article class="project-card">
-                        <a class="project-thumb lightbox-trigger" href="img/projects/digital_portfolio.png"
+                      <article class="project-card"
+                        data-gallery="img/projects/digital_portfolio_1.png|img/projects/digital_portfolio_2.png|img/projects/digital_portfolio_3.png">
+                        <a class="project-thumb lightbox-trigger" href="img/projects/digital_portfolio_1.png"
                           aria-label="Open Student Portfolio v0.5">
-                          <img src="img/projects/digital_portfolio.png" alt="Screenshot of Student Portfolio v0.5"
+                          <img src="img/projects/digital_portfolio_1.png" alt="Screenshot of Student Portfolio v0.5"
                             loading="lazy">
                         </a>
                         <div class="project-body">
@@ -303,10 +642,11 @@
 
                     <div class="project-grid">
 
-                      <article class="project-card">
-                        <a class="project-thumb lightbox-trigger" href="img/projects/VoidFM_NowPlaying.png"
+                      <article class="project-card"
+                        data-gallery="img/projects/VoidFM_1.png|img/projects/VoidFM_2.png|img/projects/VoidFM_3.png|img/projects/VoidFM_4.png">
+                        <a class="project-thumb lightbox-trigger" href="img/projects/VoidFM_1.png"
                           aria-label="Open VoidFM Image">
-                          <img src="img/projects/VoidFM_NowPlaying.png" alt="Image of VoidFM Icon" loading="lazy">
+                          <img src="img/projects/VoidFM_1.png" alt="VoidFM screenshot" loading="lazy">
                         </a>
                         <div class="project-body">
                           <h3 class="project-title">VoidFM - Local Desktop Music Player</h3>
@@ -328,7 +668,7 @@
                         </div>
                       </article>
 
-                      <article class="project-card">
+                      <article class="project-card" data-gallery="img/projects/MM_Clock.webm::loop">
                         <a class="project-thumb lightbox-trigger" href="img/projects/mm_clock_icon.png"
                           aria-label="Open Majora's Mask Clock Image">
                           <img src="img/projects/mm_clock_icon.png" alt="Icon of MM_Clock" loading="lazy">
@@ -551,64 +891,32 @@
                     </div>
 
                     <div class="project-grid">
-                      <article class="project-card">
+                      <article class="project-card" data-gallery="img/Donut1.png|img/Donut1-2.png|img/Donut1Vid.webm">
                         <a class="project-thumb lightbox-trigger" href="img/Donut1.png"
-                          aria-label="Open Donut render 1">
-                          <img src="img/Donut1.png" alt="Blender Donut render 1" loading="lazy">
+                          aria-label="Open donut practice renders">
+                          <img src="img/Donut1.png" alt="Blender donut practice render" loading="lazy">
                         </a>
                         <div class="project-body">
-                          <h3 class="project-title">Maple Donut with Chocolate Peanut Butter Sprinkles</h3>
-                          <p class="project-desc">One of my first Blender renders from the classic beginner tutorial
-                            arc.</p>
+                          <h3 class="project-title">Donut Practice Series</h3>
+                          <p class="project-desc">A small set of early Blender donut renders and animation practice from
+                            the classic beginner tutorial arc.</p>
                         </div>
                         <div class="project-tags">
                           <span class="tag">Blender</span>
                           <span class="tag">Render</span>
-                        </div>
-                      </article>
-
-                      <article class="project-card">
-                        <a class="project-thumb lightbox-trigger" href="img/Donut1-2.png"
-                          aria-label="Open Donut render 2">
-                          <img src="img/Donut1-2.png" alt="Blender Donut render 2" loading="lazy">
-                        </a>
-                        <div class="project-body">
-                          <h3 class="project-title">Maple Donut with Malt Balls</h3>
-                          <p class="project-desc">A follow-up render iteration with extra toppings and more polish.</p>
-                        </div>
-                        <div class="project-tags">
-                          <span class="tag">Blender</span>
-                          <span class="tag">Render</span>
-                        </div>
-                      </article>
-
-                      <article class="project-card">
-                        <a class="project-thumb lightbox-trigger" href="img/Donut1Vid.mp4"
-                          aria-label="Open Donut animation">
-                          <video muted autoplay loop playsinline preload="metadata" tabindex="-1"
-                            style="display:block;width:100%;height:100%;object-fit:cover;">
-                            <source src="img/Donut1Vid.mp4" type="video/mp4">
-                          </video>
-                        </a>
-                        <div class="project-body">
-                          <h3 class="project-title">Donut Animation</h3>
-                          <p class="project-desc">Short render animation from the same donut practice series.</p>
-                        </div>
-                        <div class="project-tags">
-                          <span class="tag">Blender</span>
                           <span class="tag">Video</span>
                         </div>
                       </article>
 
-                      <article class="project-card">
+                      <article class="project-card" data-gallery="img/Donut3.png|img/Donut2.png">
                         <a class="project-thumb lightbox-trigger" href="img/Donut3.png"
-                          aria-label="Open Ube Donut render 1">
-                          <img src="img/Donut3.png" alt="Blender Ube Donut render 1" loading="lazy">
+                          aria-label="Open ube donut variations">
+                          <img src="img/Donut3.png" alt="Blender ube donut render" loading="lazy">
                         </a>
                         <div class="project-body">
-                          <h3 class="project-title">Ube Donut with Sprinkles</h3>
-                          <p class="project-desc">Another render from the same practice series, using a different
-                            frosting color and topping mix.</p>
+                          <h3 class="project-title">Ube Donut Variations</h3>
+                          <p class="project-desc">Two polished donut variations using different frosting colors,
+                            sprinkle materials, and lighting setups.</p>
                         </div>
                         <div class="project-tags">
                           <span class="tag">Blender</span>
@@ -616,46 +924,15 @@
                         </div>
                       </article>
 
-                      <article class="project-card">
-                        <a class="project-thumb lightbox-trigger" href="img/Donut2.png"
-                          aria-label="Open Ube Donut render 2">
-                          <img src="img/Donut2.png" alt="Blender Ube Donut render 2" loading="lazy">
-                        </a>
-                        <div class="project-body">
-                          <h3 class="project-title">Ube Donut with Sparkly Sprinkles</h3>
-                          <p class="project-desc">A polished variation with sparkly sprinkles from the same donut render
-                            set.</p>
-                        </div>
-                        <div class="project-tags">
-                          <span class="tag">Blender</span>
-                          <span class="tag">Render</span>
-                        </div>
-                      </article>
-
-                      <article class="project-card">
+                      <article class="project-card" data-gallery="img/GreenGummy.png|img/Gummies.png">
                         <a class="project-thumb lightbox-trigger" href="img/GreenGummy.png"
-                          aria-label="Open Green Gummy render">
+                          aria-label="Open gummy candy renders">
                           <img src="img/GreenGummy.png" alt="Green gummy render" loading="lazy">
                         </a>
                         <div class="project-body">
-                          <h3 class="project-title">Green Dot Gummy</h3>
-                          <p class="project-desc">A gummy render made while experimenting with materials and color.</p>
-                        </div>
-                        <div class="project-tags">
-                          <span class="tag">Blender</span>
-                          <span class="tag">Render</span>
-                        </div>
-                      </article>
-
-                      <article class="project-card">
-                        <a class="project-thumb lightbox-trigger" href="img/Gummies.png"
-                          aria-label="Open Gummies render">
-                          <img src="img/Gummies.png" alt="Gummies render" loading="lazy">
-                        </a>
-                        <div class="project-body">
-                          <h3 class="project-title">Dot Gummies</h3>
-                          <p class="project-desc">A small set of candy-style renders from early Blender practice work.
-                          </p>
+                          <h3 class="project-title">Gummy Candy Renders</h3>
+                          <p class="project-desc">Candy-style renders made while experimenting with translucent
+                            materials, color, and small product-style scenes.</p>
                         </div>
                         <div class="project-tags">
                           <span class="tag">Blender</span>
@@ -672,7 +949,7 @@
                     </div>
 
                     <div class="project-grid">
-                      <article class="project-card">
+                      <article class="project-card" data-gallery="img/heartcookie.JPG|img/cookiebox.JPG">
                         <a class="project-thumb lightbox-trigger" href="img/heartcookie.JPG"
                           aria-label="Open Nathan's Cookies recipe">
                           <img src="img/heartcookie.JPG" alt="Heart-shaped cookie" loading="lazy">
@@ -710,11 +987,27 @@
 
   <script>
     (function () {
+      const TAKING_REQUESTS = false;
+
       const lightbox = document.getElementById("lightbox");
       const img = document.getElementById("lightbox-img");
       const video = document.getElementById("lightbox-video");
       const backdrop = lightbox ? lightbox.querySelector(".lightbox-backdrop") : null;
       const content = lightbox ? lightbox.querySelector(".lightbox-content") : null;
+      const mediaFrame = lightbox ? lightbox.querySelector(".lightbox-media-frame") : null;
+      const details = lightbox ? lightbox.querySelector(".lightbox-details") : null;
+      const title = document.getElementById("lightbox-title");
+      const desc = document.getElementById("lightbox-desc");
+      const actions = document.getElementById("lightbox-actions");
+      const count = document.getElementById("lightbox-count");
+      const dots = document.getElementById("lightbox-dots");
+      const prev = lightbox ? lightbox.querySelector(".lightbox-prev") : null;
+      const next = lightbox ? lightbox.querySelector(".lightbox-next") : null;
+      let galleryProjects = [];
+      let galleryProjectIndex = 0;
+      let galleryMediaIndex = 0;
+      let slideshowTimer = null;
+      const slideshowDelay = 4200;
 
       function isVideoUrl(src) {
         try {
@@ -725,20 +1018,33 @@
         }
       }
 
+      function isGifUrl(src) {
+        try {
+          const clean = src.split("#")[0].split("?")[0];
+          return /\.gif$/i.test(clean);
+        } catch {
+          return false;
+        }
+      }
+
       function resetMedia() {
         img.hidden = true;
         img.src = "";
         video.hidden = true;
+        video.onended = null;
+        video.loop = false;
         video.pause();
         video.removeAttribute("src");
         video.load();
       }
 
-      function openLightbox(src) {
+      function setLightboxMedia(item) {
+        const src = typeof item === "string" ? item : item.src;
         resetMedia();
 
         if (isVideoUrl(src)) {
           video.src = src;
+          video.loop = Boolean(item.loop);
           video.hidden = false;
           video.load();
           video.play().catch(() => { });
@@ -746,18 +1052,218 @@
           img.src = src;
           img.hidden = false;
         }
+      }
+
+      function updateGalleryNav() {
+        const activeProject = galleryProjects[galleryProjectIndex];
+        const activeMedia = activeProject ? activeProject.media : [];
+        const hasMultipleProjects = galleryProjects.length > 1;
+
+        if (prev) prev.hidden = !hasMultipleProjects;
+        if (next) next.hidden = !hasMultipleProjects;
+        if (count) {
+          const projectText = galleryProjects.length > 1
+            ? `Project ${galleryProjectIndex + 1} / ${galleryProjects.length}`
+            : "";
+          const mediaText = activeMedia.length > 1
+            ? `Image ${galleryMediaIndex + 1} / ${activeMedia.length}`
+            : "";
+
+          count.hidden = !projectText && !mediaText;
+          count.textContent = [projectText, mediaText].filter(Boolean).join(" · ");
+        }
+
+        if (dots) {
+          dots.replaceChildren();
+          dots.hidden = activeMedia.length < 2;
+
+          activeMedia.forEach((item, index) => {
+            const dot = document.createElement("button");
+            dot.className = "lightbox-dot";
+            dot.type = "button";
+            dot.setAttribute("aria-label", `Show image ${index + 1}`);
+            dot.setAttribute("aria-pressed", index === galleryMediaIndex ? "true" : "false");
+            dot.dataset.index = index;
+            dots.appendChild(dot);
+          });
+        }
+      }
+
+      function stopSlideshow() {
+        if (slideshowTimer) {
+          window.clearTimeout(slideshowTimer);
+          slideshowTimer = null;
+        }
+      }
+
+      function startSlideshow() {
+        stopSlideshow();
+
+        const activeProject = galleryProjects[galleryProjectIndex];
+        const activeMedia = activeProject ? activeProject.media : [];
+        if (!lightbox.classList.contains("is-open") || activeMedia.length < 2) return;
+
+        const activeItem = activeMedia[galleryMediaIndex];
+        const activeSrc = activeItem ? activeItem.src : "";
+        const advance = function () {
+          showGalleryItem(galleryProjectIndex, galleryMediaIndex + 1, false);
+        };
+
+        if (isVideoUrl(activeSrc)) {
+          if (activeItem.loop) return;
+          video.onended = advance;
+          return;
+        }
+
+        const delay = activeItem.duration || (isGifUrl(activeSrc) ? 10000 : slideshowDelay);
+        slideshowTimer = window.setTimeout(advance, delay);
+      }
+
+      function showGalleryItem(projectIndex, mediaIndex, resetSlideshow = true) {
+        if (!galleryProjects.length) return;
+
+        galleryProjectIndex = (projectIndex + galleryProjects.length) % galleryProjects.length;
+        const activeProject = galleryProjects[galleryProjectIndex];
+        const media = activeProject.media;
+        galleryMediaIndex = (mediaIndex + media.length) % media.length;
+
+        renderProjectDetails(activeProject.card);
+        setLightboxMedia(media[galleryMediaIndex]);
+        updateGalleryNav();
+        startSlideshow();
+      }
+
+      function moveProject(direction) {
+        const activeProject = galleryProjects[galleryProjectIndex];
+        if (!activeProject) return;
+
+        const nextProjectIndex = (galleryProjectIndex + direction + galleryProjects.length) % galleryProjects.length;
+        showGalleryItem(nextProjectIndex, 0);
+      }
+
+      function getCardGallery(card, fallback) {
+        const declared = card ? card.dataset.gallery : "";
+        if (declared) {
+          const items = declared.split("|").map(item => {
+            const [src, option] = item.trim().split("::");
+            const duration = option && option !== "loop" ? Number(option) : null;
+            return {
+              src,
+              duration,
+              loop: option === "loop"
+            };
+          }).filter(item => item.src);
+          if (items.length) return items;
+        }
+
+        return fallback ? [{ src: fallback, duration: null }] : [];
+      }
+
+      function getDisplayedProjects() {
+        return Array.from(document.querySelectorAll(".project-card")).filter(card => {
+          const section = card.closest(".project-section");
+          return section && !section.hidden;
+        });
+      }
+
+      function buildGalleryProjects(activeCard, activeSrc) {
+        const visibleCards = getDisplayedProjects();
+        const cards = activeCard && visibleCards.includes(activeCard) ? visibleCards : (activeCard ? [activeCard] : []);
+
+        return cards.map(card => {
+          const thumb = card.querySelector(".project-thumb");
+          const fallback = card === activeCard ? activeSrc : thumb?.getAttribute("href");
+          return {
+            card,
+            media: getCardGallery(card, fallback)
+          };
+        }).filter(project => project.media.length);
+      }
+
+      function renderProjectDetails(card) {
+        if (!details || !title || !desc || !actions) return;
+
+        if (!card) {
+          details.hidden = true;
+          title.textContent = "";
+          desc.textContent = "";
+          actions.replaceChildren();
+          return;
+        }
+
+        const cardTitle = card.querySelector(".project-title");
+        const cardDesc = card.querySelector(".project-desc");
+        const cardActions = Array.from(card.querySelectorAll(".project-actions .btn"));
+
+        title.textContent = cardTitle ? cardTitle.textContent.trim() : "";
+        desc.textContent = cardDesc ? cardDesc.textContent.trim() : "";
+        actions.replaceChildren();
+
+        cardActions.forEach(action => {
+          actions.appendChild(action.cloneNode(true));
+        });
+
+        details.hidden = false;
+        details.classList.toggle("has-actions", cardActions.length > 0);
+      }
+
+      function openLightbox(src, card) {
+        galleryProjects = buildGalleryProjects(card, src);
+        galleryProjectIndex = Math.max(0, galleryProjects.findIndex(project => project.card === card));
+        galleryMediaIndex = 0;
 
         lightbox.classList.add("is-open");
         lightbox.setAttribute("aria-hidden", "false");
+        showGalleryItem(galleryProjectIndex, galleryMediaIndex);
       }
 
       function closeLightbox() {
+        stopSlideshow();
         lightbox.classList.remove("is-open");
         lightbox.setAttribute("aria-hidden", "true");
         resetMedia();
+        renderProjectDetails(null);
+        galleryProjects = [];
+        galleryProjectIndex = 0;
+        galleryMediaIndex = 0;
+        if (dots) dots.replaceChildren();
+      }
+
+      function isInsideProjectFrame(e) {
+        const rects = [mediaFrame, details]
+          .filter(element => element && !element.hidden)
+          .map(element => element.getBoundingClientRect())
+          .filter(rect => rect.width && rect.height);
+
+        if (!rects.length) return false;
+
+        const padding = 18;
+        const left = Math.min(...rects.map(rect => rect.left)) - padding;
+        const right = Math.max(...rects.map(rect => rect.right)) + padding;
+        const top = Math.min(...rects.map(rect => rect.top)) - padding;
+        const bottom = Math.max(...rects.map(rect => rect.bottom)) + padding;
+
+        return e.clientX >= left && e.clientX <= right && e.clientY >= top && e.clientY <= bottom;
+      }
+
+      function getFirstDisplayedProject() {
+        return getDisplayedProjects()[0];
       }
 
       if (lightbox && img && video && backdrop && content) {
+        const exploreWorkButton = document.getElementById("exploreWorkButton");
+
+        if (exploreWorkButton) {
+          exploreWorkButton.addEventListener("click", function () {
+            const card = getFirstDisplayedProject();
+            const thumb = card ? card.querySelector(".project-thumb") : null;
+            const href = thumb ? thumb.getAttribute("href") : "";
+            if (!href) return;
+
+            openLightbox(href, card);
+          });
+        }
+
         document.addEventListener("click", function (e) {
           const trigger = e.target.closest(".lightbox-trigger");
           if (!trigger) return;
@@ -766,14 +1272,41 @@
           if (!href) return;
 
           e.preventDefault();
-          openLightbox(href);
+          openLightbox(href, trigger.closest(".project-card"));
         });
 
-        backdrop.addEventListener("click", closeLightbox);
+        backdrop.addEventListener("click", function (e) {
+          if (isInsideProjectFrame(e)) return;
+          closeLightbox();
+        });
+        if (prev) {
+          prev.addEventListener("click", function () {
+            moveProject(-1);
+          });
+        }
+        if (next) {
+          next.addEventListener("click", function () {
+            moveProject(1);
+          });
+        }
+        if (dots) {
+          dots.addEventListener("click", function (e) {
+            const dot = e.target.closest(".lightbox-dot");
+            if (!dot) return;
+
+            showGalleryItem(galleryProjectIndex, Number(dot.dataset.index || 0));
+          });
+        }
 
         document.addEventListener("keydown", function (e) {
           if (e.key === "Escape" && lightbox.classList.contains("is-open")) {
             closeLightbox();
+          }
+          if (e.key === "ArrowLeft" && lightbox.classList.contains("is-open")) {
+            moveProject(-1);
+          }
+          if (e.key === "ArrowRight" && lightbox.classList.contains("is-open")) {
+            moveProject(1);
           }
         });
       }
@@ -831,6 +1364,243 @@
       } else {
         setActiveFilter("all");
         showAllSections();
+      }
+
+      const quoteModal = document.getElementById("quoteModal");
+      const openQuoteModal = document.getElementById("openQuoteModal");
+      const closeQuoteModal = document.getElementById("closeQuoteModal");
+      const quoteBackdrop = quoteModal ? quoteModal.querySelector(".quote-backdrop") : null;
+      const termsModal = document.getElementById("termsModal");
+      const openTermsModal = document.getElementById("openTermsModal");
+      const closeTermsModal = document.getElementById("closeTermsModal");
+
+      function syncRequestAvailability() {
+        if (!openQuoteModal) return;
+
+        openQuoteModal.hidden = !TAKING_REQUESTS;
+        openQuoteModal.disabled = !TAKING_REQUESTS;
+        openQuoteModal.setAttribute("aria-disabled", String(!TAKING_REQUESTS));
+        openQuoteModal.textContent = "Hire Me";
+        openQuoteModal.title = "Open project request form";
+      }
+
+      function openQuoteRequest() {
+        if (!TAKING_REQUESTS) return;
+        if (!quoteModal) return;
+
+        quoteModal.classList.add("is-open");
+        quoteModal.setAttribute("aria-hidden", "false");
+      }
+
+      function closeQuoteRequest() {
+        if (!quoteModal) return;
+
+        quoteModal.classList.remove("is-open");
+        quoteModal.setAttribute("aria-hidden", "true");
+        closeTermsRequest();
+      }
+
+      function openTermsRequest() {
+        if (!termsModal) return;
+
+        termsModal.classList.add("is-open");
+        termsModal.setAttribute("aria-hidden", "false");
+      }
+
+      function closeTermsRequest() {
+        if (!termsModal) return;
+
+        termsModal.classList.remove("is-open");
+        termsModal.setAttribute("aria-hidden", "true");
+      }
+
+      if (openQuoteModal) {
+        openQuoteModal.addEventListener("click", openQuoteRequest);
+      }
+
+      if (closeQuoteModal) {
+        closeQuoteModal.addEventListener("click", closeQuoteRequest);
+      }
+
+      if (quoteBackdrop) {
+        quoteBackdrop.addEventListener("click", closeQuoteRequest);
+      }
+
+      if (openTermsModal) {
+        openTermsModal.addEventListener("click", openTermsRequest);
+      }
+
+      if (closeTermsModal) {
+        closeTermsModal.addEventListener("click", closeTermsRequest);
+      }
+
+      if (termsModal) {
+        termsModal.addEventListener("click", function (e) {
+          if (e.target === termsModal) {
+            closeTermsRequest();
+          }
+        });
+      }
+
+      function openFromHash() {
+        if (!TAKING_REQUESTS) return;
+
+        const hash = window.location.hash;
+
+        if (hash === "#contact") {
+          openQuoteRequest();
+          return;
+        }
+
+        if (hash === "#terms") {
+          openQuoteRequest();
+          openTermsRequest();
+        }
+      }
+
+      window.addEventListener("hashchange", openFromHash);
+      syncRequestAvailability();
+
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && termsModal && termsModal.classList.contains("is-open")) {
+          closeTermsRequest();
+          return;
+        }
+
+        if (e.key === "Escape" && quoteModal && quoteModal.classList.contains("is-open")) {
+          closeQuoteRequest();
+        }
+      });
+
+      function updateEstimate() {
+        const type = document.getElementById("businessType").value;
+        const pages = document.getElementById("pagesNeeded").value;
+
+        let estimate = "Quote Required";
+
+        if (pages === "1 Page") {
+          estimate = "Landing Page - $250+";
+        }
+
+        if (pages === "2-5 Pages") {
+          estimate = "Small Business Website - $500-$1500";
+        }
+
+        if (pages === "6-10 Pages") {
+          estimate = "Custom Website - $1000+";
+        }
+
+        document.getElementById("quoteEstimate").textContent = estimate;
+      }
+
+      function isWebDesignRequest() {
+        const contactType = document.getElementById("contactType");
+        return !contactType || contactType.value === "Web Design Request";
+      }
+
+      function updateContactMode() {
+        const webMode = isWebDesignRequest();
+        const webDetails = document.querySelectorAll(".quote-web-details");
+        const quoteResult = document.querySelector(".quote-bottom-grid");
+        const descriptionLabel = document.getElementById("projectDescriptionLabel");
+        const description = document.getElementById("projectDescription");
+        const submitButton = document.getElementById("quoteSubmitButton");
+
+        webDetails.forEach(section => section.hidden = !webMode);
+        if (quoteResult) quoteResult.hidden = !webMode;
+
+        if (descriptionLabel) {
+          descriptionLabel.textContent = webMode ? "Project Description" : "Message";
+        }
+
+        if (description) {
+          description.placeholder = webMode ? "Tell me about your project." : "What would you like to contact me about?";
+        }
+
+        if (submitButton) {
+          submitButton.innerHTML = webMode
+            ? '<img src="img/icons/send.png" alt="" aria-hidden="true"> Submit Request'
+            : '<img src="img/icons/send.png" alt="" aria-hidden="true"> Email Me';
+        }
+
+        if (webMode) {
+          updateEstimate();
+        }
+      }
+
+      [
+        "contactType",
+        "businessType",
+        "pagesNeeded",
+        "timelineNeeded",
+        "projectDescription"
+      ].forEach(id => {
+        const el = document.getElementById(id);
+
+        if (el) {
+          el.addEventListener("change", updateContactMode);
+          el.addEventListener("input", updateContactMode);
+        }
+      });
+
+      updateContactMode();
+      openFromHash();
+
+
+      const quoteForm = document.getElementById("quoteForm");
+
+      if (quoteForm) {
+        quoteForm.addEventListener("submit", function (e) {
+          e.preventDefault();
+          updateContactMode();
+
+          const contactType = document.getElementById("contactType").value;
+          const description = document.getElementById("projectDescription").value.trim() || "No message provided.";
+          let subject = "General Contact";
+          let body = [
+            "General Contact",
+            "",
+            "Message:",
+            description
+          ].join("\n");
+
+          if (isWebDesignRequest()) {
+            const projectType = document.getElementById("businessType").value || "Not selected";
+            const pages = document.getElementById("pagesNeeded").value || "Not selected";
+            const timeline = document.getElementById("timelineNeeded").value || "Not selected";
+            const estimate = document.getElementById("quoteEstimate").textContent.trim();
+            const alreadyHave = [
+              ["Domain Name", "hasDomain"],
+              ["Logo", "hasLogo"],
+              ["Images", "hasImages"],
+              ["Written Content", "hasContent"],
+              ["Existing Website", "hasExistingSite"]
+            ]
+              .filter(([, id]) => document.getElementById(id).checked)
+              .map(([label]) => label);
+
+            subject = "Web Design Request";
+            body = [
+              "Web Design Request",
+              "",
+              `Project Type: ${projectType}`,
+              `Number of Pages: ${pages}`,
+              `Timeline: ${timeline}`,
+              `Estimated Project Category: ${estimate}`,
+              "",
+              "I Already Have:",
+              alreadyHave.length ? alreadyHave.map(item => `- ${item}`).join("\n") : "- Nothing selected",
+              "",
+              "Project Description:",
+              description
+            ].join("\n");
+          }
+
+          const mailtoUrl =
+            `mailto:contact@nathanarcuri.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+          window.open(mailtoUrl, "_blank");
+        });
       }
     })();
   </script>
