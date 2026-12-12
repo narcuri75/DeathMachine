@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src https://leonidapedia.wiki; media-src https://leonidapedia.wiki; connect-src https://leonidapedia.wiki; worker-src 'self'; base-uri 'none'">
+  <title>GTA 6 Radio</title>
+  <link rel="preconnect" href="https://leonidapedia.wiki">
+  <link rel="stylesheet" href="radio.css">
+  <script src="defaults.js" defer></script>
+  <script src="stations.js" defer></script>
+  <script src="broadcast.js" defer></script>
+  <script src="radio.js?v=17" defer></script>
+</head>
+<body>
+  <main class="receiver" aria-label="GTA 6 Radio">
+    <header class="faceplate">
+      <span class="wordmark">GTA 6 <strong>RADIO</strong></span>
+      <span class="vent" aria-hidden="true"></span>
+    </header>
+
+    <section class="display" aria-label="Radio display">
+      <div class="display-top">
+        <span class="signal"><i aria-hidden="true"></i><span id="status" role="status">Starting</span></span>
+        <span id="channel" aria-label="Channel">– / –</span>
+      </div>
+      <div class="station-line">
+        <div class="station-readout">
+          <h1 id="station">GTA 6 Radio</h1>
+          <div id="track-marquee" class="track-marquee">
+            <div id="marquee-strip" class="marquee-strip">
+              <span id="track-text" class="track-copy" role="status"></span>
+              <span id="track-repeat" class="track-copy" aria-hidden="true" hidden></span>
+            </div>
+          </div>
+        </div>
+        <img id="station-logo" alt="" hidden>
+      </div>
+      <div class="dial" aria-hidden="true"><div id="needle"></div></div>
+      <div class="display-bottom">
+        <span id="position">--:--</span>
+        <span id="program" hidden></span>
+        <span id="level">VOL 55</span>
+      </div>
+    </section>
+
+    <div class="controls">
+      <div class="control-group" role="group" aria-label="Seek">
+        <button id="prev" type="button" title="Previous station (Left arrow)" aria-label="Seek left" disabled>
+          <span class="arrows" aria-hidden="true">◀◀</span>
+        </button>
+        <span class="control-label">SEEK</span>
+        <button id="next" type="button" title="Next station (Right arrow)" aria-label="Seek right" disabled>
+          <span class="arrows" aria-hidden="true">▶▶</span>
+        </button>
+      </div>
+      <button id="power" class="power" type="button" aria-label="Power" aria-pressed="false" title="Power" disabled>
+        <span class="power-icon" aria-hidden="true"></span>
+      </button>
+      <div class="control-group" role="group" aria-label="Volume">
+        <button id="quieter" class="volume" type="button" aria-label="Decrease radio volume" disabled>−</button>
+        <span class="control-label">VOL</span>
+        <button id="louder" class="volume" type="button" aria-label="Increase radio volume" disabled>+</button>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <a id="source" href="https://leonidapedia.wiki/radio/" target="_blank" rel="noopener noreferrer">Station audio from LeonidaPedia ↗</a>
+      <button id="retry" class="text-button" type="button" hidden>Retry audio</button>
+    </footer>
+  </main>
+</body>
+</html>
