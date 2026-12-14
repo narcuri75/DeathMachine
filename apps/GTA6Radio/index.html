@@ -3,22 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src https://leonidapedia.wiki; media-src https://leonidapedia.wiki; connect-src https://leonidapedia.wiki; worker-src 'self'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: https://leonidapedia.wiki; media-src https://leonidapedia.wiki; connect-src https://leonidapedia.wiki; worker-src 'self'; base-uri 'none'">
   <title>GTA 6 Radio</title>
+  <link rel="icon" type="image/png" href="favicon.png">
   <link rel="preconnect" href="https://leonidapedia.wiki">
-  <link rel="stylesheet" href="radio.css">
-  <script src="defaults.js" defer></script>
+  <link rel="stylesheet" href="radio.css?v=7">
+  <script src="defaults.js?v=2" defer></script>
   <script src="stations.js" defer></script>
-  <script src="broadcast.js" defer></script>
-  <script src="radio.js?v=17" defer></script>
+  <script src="broadcast.js?v=2" defer></script>
+  <script src="radio.js?v=20" defer></script>
+  <script src="podcasts.js?v=3" defer></script>
 </head>
 <body>
-  <main class="receiver" aria-label="GTA 6 Radio">
+  <main class="deck-player" aria-label="GTA 6 audio">
+  <div class="deck-stack">
+  <section id="radio-deck" class="receiver deck is-front" aria-label="GTA 6 Radio">
     <header class="faceplate">
       <span class="wordmark">GTA 6 <strong>RADIO</strong></span>
       <span class="vent" aria-hidden="true"></span>
+      <button id="show-radio" class="deck-switch" type="button" aria-label="Switch to radio" hidden></button>
     </header>
 
+    <div id="radio-controls">
     <section class="display" aria-label="Radio display">
       <div class="display-top">
         <span class="signal"><i aria-hidden="true"></i><span id="status" role="status">Starting</span></span>
@@ -67,10 +73,52 @@
     <footer class="footer">
       <a id="source" href="https://leonidapedia.wiki/radio/" target="_blank" rel="noopener noreferrer">Station audio from LeonidaPedia ↗</a>
       <button id="retry" class="text-button" type="button" hidden>Retry audio</button>
-                <p style="margin-top: 18px;">
-            <a class="btn" href="../../index.html#experiments">← Back to Projects</a>
-          </p>
+      <a class="projects-link" href="../../index.html#experiments">← Back to Projects</a>
     </footer>
+    </div>
+  </section>
+
+  <section id="podcast-deck" class="receiver deck podcast-deck" aria-label="GTA 6 Podcasts">
+    <header class="faceplate">
+      <span class="wordmark">GTA 6 <strong>PODCASTS</strong></span>
+      <span class="vent" aria-hidden="true"></span>
+      <button id="show-podcasts" class="deck-switch" type="button" aria-label="Switch to podcasts"></button>
+    </header>
+    <div id="podcast-controls" inert>
+      <section id="podcast-directory" class="podcast-directory" aria-label="Podcast directory" tabindex="0"></section>
+      <section class="podcast-player" aria-label="Current episode">
+        <div class="podcast-current">
+          <button id="podcast-play" type="button" aria-label="Play episode" aria-pressed="false"><span class="podcast-play-icon" aria-hidden="true"></span></button>
+          <div class="podcast-caption">
+            <span id="podcast-show"></span>
+            <h2 id="podcast-title"></h2>
+          </div>
+          <span class="signal"><i aria-hidden="true"></i><span id="podcast-status" role="status">Standby</span></span>
+        </div>
+        <div class="podcast-timeline">
+          <input id="podcast-position" class="podcast-position" type="range" min="0" value="0" step="1" aria-label="Episode position" disabled>
+          <span id="podcast-time">0:00</span>
+        </div>
+      </section>
+      <div class="controls podcast-transport">
+        <div class="control-group" role="group" aria-label="Skip within episode">
+          <button id="podcast-back" type="button" aria-label="Rewind 15 seconds"><span aria-hidden="true">↶ 15</span></button>
+          <button id="podcast-forward" type="button" aria-label="Fast-forward 15 seconds"><span aria-hidden="true">15 ↷</span></button>
+        </div>
+        <div class="control-group" role="group" aria-label="Volume">
+          <button id="podcast-quieter" class="volume" type="button" aria-label="Decrease podcast volume">−</button>
+          <span id="podcast-volume" class="control-label">VOL 55</span>
+          <button id="podcast-louder" class="volume" type="button" aria-label="Increase podcast volume">+</button>
+        </div>
+      </div>
+      <footer class="footer">
+        <a href="https://leonidapedia.wiki/radio/podcasts" target="_blank" rel="noopener noreferrer">Podcast library ↗</a>
+        <a class="projects-link" href="../../index.html#experiments">← Back to Projects</a>
+      </footer>
+    </div>
+  </section>
+  </div>
+  <p class="deck-hint">Select the rear deck to switch audio sources</p>
   </main>
 </body>
 </html>

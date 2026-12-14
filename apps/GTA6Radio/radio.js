@@ -1,8 +1,9 @@
 'use strict';
 
 const library = 'https://leonidapedia.wiki/';
-const storageKey = 'gta6-radio-html-settings';
-const { prepare, selection, sameSlot, nextRecording } = window.RadioSchedule;
+const desktopAudio = window.radioDesktopAudio;
+const storageKey = desktopAudio ? 'gta6-radio-settings' : 'gta6-radio-html-settings';
+const { epoch: startedAt, prepare, selection, sameSlot } = window.RadioSchedule;
 const ui = Object.fromEntries([
   'status', 'channel', 'station', 'station-logo', 'needle', 'position', 'program', 'level', 'prev', 'next',
   'power', 'quieter', 'louder', 'retry', 'source', 'track-marquee', 'marquee-strip', 'track-text', 'track-repeat'
@@ -10,15 +11,28 @@ const ui = Object.fromEntries([
 
 const stations = (window.radioStations || []).map(station => prepare(station, library))
   .filter(station => station.regular.duration > 0);
+const dialTicks = stations.map((_, position) => {
+  const tick = document.createElement('span');
+  tick.className = 'dial-tick';
+  tick.style.left = stations.length > 1 ? (position * 100 / (stations.length - 1)) + '%' : '0%';
+  return tick;
+});
+ui.needle.before(...dialTicks);
 
 let saved;
 try { saved = JSON.parse(localStorage.getItem(storageKey)); } catch {}
 const defaults = window.radioDefaults || {};
-const startedAt = saved?.startedAt > 0 ? saved.startedAt : defaults.startedAt || Date.now();
+// Keep one user-authorized native media element across recordings on iOS.
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const mobileAudio = ios ? new Audio() : undefined;
+const mediaSession = navigator.mediaSession;
 let index = Math.max(0, stations.findIndex(station => station.id === (saved?.station || defaults.station)));
 let volume = saved?.volume ?? defaults.volume ?? 55;
 volume = Number.isFinite(volume) ? Math.max(0, Math.min(100, volume)) : 55;
 let powered = false;
+let radioDeckActive = true;
+let resumeRadio = false;
 let hasUsedPower = false;
 let tuningStation = false;
 let active;
@@ -77,6 +91,7 @@ function loadAudio(audio, track, fresh = false) {
     const nonce = crypto.getRandomValues(new Uint32Array(2)).join('-');
     url.searchParams.set('radio_retry', nonce);
   }
+  if (!fresh && desktopAudio?.load(audio, url.href)) return;
   audio.src = url.href;
 }
 
@@ -86,7 +101,7 @@ function currentStation() {
 
 function saveSettings() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ startedAt, station: currentStation()?.id, volume }));
+    localStorage.setItem(storageKey, JSON.stringify({ station: currentStation()?.id, volume }));
   } catch {}
 }
 
@@ -170,6 +185,7 @@ function fadeInPlayback(request) {
 }
 
 function setTuningNoise(wanted, fadeMs) {
+  wanted = wanted && !document.hidden;
   if (!noise) return;
   if (wanted) {
     clearTimeout(noiseStopTimer);
@@ -231,7 +247,7 @@ function displayStation() {
   }
   ui.station.textContent = station.name;
   ui.channel.textContent = pad(index + 1) + ' / ' + pad(stations.length);
-  ui.needle.style.left = (stations.length > 1 ? index * 100 / (stations.length - 1) : 0) + '%';
+  ui.needle.style.left = dialTicks[index].style.left;
   ui.source.href = library + 'radio/' + station.slug;
   const logo = ui['station-logo'];
   logo.hidden = !station.logo;
@@ -272,7 +288,18 @@ function displayTrack(track) {
   fitMarquee();
 }
 
+function updateMediaSession(track) {
+  if (!mediaSession) return;
+  if (track && window.MediaMetadata) {
+    mediaSession.metadata = new MediaMetadata({ title: track.label || currentStation().name, artist: currentStation().name });
+  } else {
+    mediaSession.metadata = null;
+  }
+  mediaSession.playbackState = powered ? 'playing' : 'none';
+}
+
 function unloadAudio(audio) {
+  desktopAudio?.cancel(audio);
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
@@ -286,7 +313,8 @@ function releaseAudio(station) {
   clearInterval(request.primeTimer);
   request.listeners.abort();
   const { audio } = request;
-  if (station && request.resume.heard && !request.failed && !audio.error && !audio.ended &&
+  if (audio === mobileAudio && powered) return;
+  if (station && request.heard && !request.failed && !audio.error && !audio.ended &&
     !audio.seeking && audio.networkState !== networkLoading) {
     const now = Date.now();
     const entry = selection(station, now, startedAt, false);
@@ -348,7 +376,7 @@ function preloadStationMetadata(station, entry, expiresAt) {
 }
 
 function preloadInitialStation() {
-  if (hasUsedPower || document.hidden || navigator.connection?.saveData) return;
+  if (!radioDeckActive || ios || hasUsedPower || document.hidden || navigator.connection?.saveData) return;
   const station = currentStation();
   if (!station) return;
   const now = Date.now();
@@ -390,19 +418,20 @@ function preloadRecording(track) {
   return { audio, track };
 }
 
-function preloadAfterShortRecording(station, next, transitionAt) {
+function preloadAfterShortRecording(station, next) {
   const { audio } = standby;
   const duration = audio.duration;
   if (standby.following || !Number.isFinite(duration) || duration > shortRecordingLimit ||
     audio.readyState < 3 || audio.networkState === networkLoading || !hasAudioAhead(audio, duration)) return;
 
-  const { track } = nextRecording(station, next, transitionAt + duration * 1000, startedAt);
+  const { track } = selection(station, next.endsAt, startedAt, false);
   if (track === next.track) return;
   releaseLoadingStationPreviews();
   standby.following = preloadRecording(track);
 }
 
 function preloadNext(station, request) {
+  if (ios) return;
   const { audio, track } = request;
   const duration = Number.isFinite(audio.duration) ? audio.duration : (track.end - track.start) / 1000;
   const remaining = duration - audio.currentTime;
@@ -412,10 +441,9 @@ function preloadNext(station, request) {
   }
   if (remaining > preloadWindow || audio.readyState < 3 || !hasAudioAhead(audio, preloadHeadroom)) return;
   if (remaining > 2 && audio.currentTime - request.firstPosition < 0.35) return;
-  const transitionAt = Date.now() + Math.max(0, remaining) * 1000;
-  const next = nextRecording(station, request, transitionAt, startedAt);
+  const next = selection(station, request.entry.endsAt, startedAt, false);
   if (standby?.track === next.track) {
-    preloadAfterShortRecording(station, next, transitionAt);
+    preloadAfterShortRecording(station, next);
     return;
   }
   releaseLoadingStationPreviews();
@@ -432,6 +460,7 @@ function preloadAlternateStation(direction) {
 }
 
 function preloadNearby(request) {
+  if (ios || document.hidden) return;
   const { audio } = request;
   const ahead = bufferedAhead(audio);
   if (ahead < minimumPreloadHeadroom) {
@@ -482,30 +511,21 @@ function preloadNearby(request) {
 function playbackError(request, retryable = true) {
   if (active !== request || request.failed) return;
   request.failed = true;
-  if (request.resume.heard && !request.audio.seeking)
-    request.resume.position = Math.max(request.resume.position, request.audio.currentTime);
-  const retrying = retryable && !request.fresh;
-  if (retrying) request.retryAt = performance.now() + 350;
-  if (retryable && request.resume.recoverAt === undefined) {
-    const now = Date.now();
-    const slot = selection(currentStation(), now, startedAt, false);
-    request.resume.recoverAt = slot.track === request.track && slot.rotation === request.rotation ?
-      slot.endsAt : now + Math.max(0, request.track.end - request.track.start - request.resume.position * 1000);
-  }
-  request.recoverAtBoundary = retryable && !retrying;
+  const delay = request.failures === 0 ? 350 : Math.min(15000, 4000 * request.failures);
+  if (retryable) request.retryAt = performance.now() + delay;
   clearPlaybackFade(request);
   clearInterval(request.primeTimer);
   request.audio.pause();
   suspendLookahead();
-  ui.retry.hidden = retrying;
-  displayStatus(retrying ? 'Buffering' : 'Signal lost');
+  ui.retry.hidden = retryable && request.failures === 0;
+  displayStatus(ui.retry.hidden ? 'Buffering' : 'Signal lost');
 }
 
 function markOnAir(request) {
-  request.resume.heard = true;
-  request.resume.position = Math.max(request.resume.position, request.audio.currentTime);
-  request.resume.recoverAt = undefined;
+  request.heard = true;
+  request.failures = 0;
   fadeInPlayback(request);
+  if (request.audio === mobileAudio) mobileAudio.muted = false;
   tuningStation = false;
   displayStatus('On air', true);
 }
@@ -530,6 +550,10 @@ function primeStation(request) {
   function check() {
     if (active !== request || request.failed) return;
     const broadcastTime = Date.now();
+    if (broadcastTime >= request.entry.endsAt) {
+      updateBroadcast();
+      return;
+    }
     if (prepareLiveTune(currentStation(), request, broadcastTime)) return;
     if (audio.paused || audio.ended || audio.seeking || audio.readyState < 3 ||
       !hasAudioAhead(audio, request.primeHeadroom)) {
@@ -559,10 +583,11 @@ function primeStation(request) {
   check();
 }
 
-function startAudio(station, entry, { live = false, fresh = false, offset = 0, resume, departingStation, deadline } = {}) {
+function startAudio(station, entry, { failures = 0, departingStation, deadline } = {}) {
   const { track, rotation } = entry;
+  const fresh = failures > 0;
   let returningAudio;
-  if (!fresh && live && recentStation?.station === station) {
+  if (!ios && !fresh && tuningStation && recentStation?.station === station) {
     if (canReuseRecentStation(station, entry)) {
       returningAudio = recentStation.audio;
       recentStation = undefined;
@@ -571,12 +596,12 @@ function startAudio(station, entry, { live = false, fresh = false, offset = 0, r
     }
   }
   releaseAudio(departingStation);
-  const nearby = live && !fresh && !returningAudio && [warmStation, alternateWarmStation]
+  const nearby = tuningStation && !fresh && !returningAudio && [warmStation, alternateWarmStation]
     .find(preview => stationMatches(preview, station, entry) && !preview.audio.error);
   const nearbySeekPending = nearby?.preloadStarted && nearby.audio.seeking;
   const next = !fresh && standby?.track === track && !standby.audio.error;
-  const audio = returningAudio ?? nearby?.audio ?? (next ? standby.audio : new Audio());
-  if (live) {
+  const audio = mobileAudio ?? returningAudio ?? nearby?.audio ?? (next ? standby.audio : new Audio());
+  if (tuningStation) {
     if (nearby && nearby === warmStation) warmStation = undefined;
     else releaseWarmStation();
     if (nearby && nearby === alternateWarmStation) alternateWarmStation = undefined;
@@ -588,14 +613,16 @@ function startAudio(station, entry, { live = false, fresh = false, offset = 0, r
   const listeners = new AbortController();
   const listen = (event, handler) => audio.addEventListener(event, handler, { signal: listeners.signal });
   const request = {
-    audio, track, rotation, entry, live, fresh, listeners, started, progressAt: started, tuningMuted: tuningStation,
+    audio, track, rotation, entry, failures, listeners, started, progressAt: started, tuningMuted: tuningStation,
     deadline: deadline ?? started + tuningDeadline,
-    resume: resume ?? { heard: false, position: 0 },
     lastPosition: 0, playRequested: false, played: false, failed: false
   };
   active = request;
+  audio.playbackRate = 1;
+  if (audio === mobileAudio) audio.muted = tuningStation || entry.offset >= 0.5;
   applyPlaybackVolume(request);
   displayTrack(track);
+  updateMediaSession(track);
   ui.retry.hidden = true;
   displayStatus(tuningStation ? 'Tuning' : 'Buffering');
 
@@ -607,24 +634,18 @@ function startAudio(station, entry, { live = false, fresh = false, offset = 0, r
       const preloadIsStale = Math.abs(audio.currentTime - entry.offset) >= nearbySeekRetargetDistance;
       if (!destinationBuffered && !preloadIsStale) return;
     }
-    let startAt = offset;
-    if (live) {
-      const current = selection(station, Date.now(), startedAt);
-      if (!sameSlot(current, entry)) {
-        startAudio(station, current, { live: true, fresh, deadline: request.deadline });
-        return;
-      }
-      // A pending preload may already cover the requested offset when its seek settles.
-      startAt = nearbySeekPending ? entry.offset : current.offset;
+    const current = selection(station, Date.now(), startedAt);
+    if (!sameSlot(current, entry)) {
+      startAudio(station, current, { deadline: request.deadline });
+      return;
     }
+    // A pending preload may already cover the requested offset when its seek settles.
+    const startAt = nearbySeekPending ? entry.offset : current.offset;
     if (Number.isFinite(audio.duration) && startAt >= audio.duration - 0.15) {
-      if (request.resume.heard) startAt = Math.max(0, audio.duration - 0.16);
-      else {
-        playbackError(request);
-        return;
-      }
+      playbackError(request);
+      return;
     }
-    try { if (Math.abs(audio.currentTime - startAt) > 0.075) audio.currentTime = startAt; }
+    try { if (Math.abs(audio.currentTime - startAt) > 0.20) audio.currentTime = startAt; }
     catch { playbackError(request); return; }
     request.preparedAt = performance.now();
     request.startAt = startAt;
@@ -640,11 +661,26 @@ function startAudio(station, entry, { live = false, fresh = false, offset = 0, r
     const waited = now - request.preparedAt;
     const fast = tuningStation && audio.readyState === 4 && now - request.started < 400;
     const leadIn = tuningStation ? (fast ? fastTuningLeadInSeconds : tuningLeadInSeconds) : fresh ? 0.9 : 0.25;
+    if (!request.aligned && !ios) {
+      const current = selection(station, Date.now(), startedAt, false);
+      if (sameSlot(current, entry) && current.offset - audio.currentTime >= 0.5 &&
+        hasAudioAhead(audio, leadIn, current.offset)) {
+        request.aligned = true;
+        request.startAt = current.offset;
+        try { audio.currentTime = current.offset; }
+        catch { playbackError(request); }
+        return;
+      }
+    }
     if (!hasAudioAhead(audio, leadIn) &&
       (tuningStation || waited < handoffBufferWaitLimit)) return;
     request.primeHeadroom = fast ? 1.2 : 2.4;
     request.playRequested = true;
-    audio.play().catch(error => playbackError(request, error.name !== 'NotAllowedError'));
+    if (audio !== mobileAudio || audio.paused) {
+      audio.play().catch(error => playbackError(request, error.name !== 'NotAllowedError'));
+    } else {
+      onPlaying();
+    }
   }
 
   request.startWhenBuffered = startWhenBuffered;
@@ -658,20 +694,21 @@ function startAudio(station, entry, { live = false, fresh = false, offset = 0, r
   }
   for (const event of ['seeked', 'progress', 'canplay', 'canplaythrough'])
     listen(event, startWhenBuffered);
-  listen('playing', () => {
-    if (active !== request || request.failed) return;
+  function onPlaying() {
+    if (active !== request || request.failed || !request.playRequested || audio.seeking) return;
     if (!request.played) {
       request.progressAt = performance.now();
       request.lastPosition = audio.currentTime;
       request.firstPosition = audio.currentTime;
     }
     request.played = true;
-    if (tuningStation) {
+    if (tuningStation && !ios) {
       primeStation(request);
       return;
     }
     markOnAir(request);
-  });
+  }
+  listen('playing', onPlaying);
   listen('waiting', () => {
     if (active !== request || request.failed) return;
     suspendLookahead();
@@ -683,15 +720,11 @@ function startAudio(station, entry, { live = false, fresh = false, offset = 0, r
   });
   listen('ended', () => {
     if (active !== request || request.failed) return;
-    if (tuningStation && request.boundaryTrack && !request.resume.heard) {
-      prepareLiveTune(station, request, Date.now());
-      return;
-    }
-    if (request.resume.heard && audio.currentTime < audio.duration - 0.5) {
+    if (request.heard && audio.currentTime < audio.duration - 0.5) {
       playbackError(request);
       return;
     }
-    startAudio(station, nextRecording(station, request, Date.now(), startedAt));
+    updateBroadcast();
   });
   listen('error', () => {
     if (active !== request) return;
@@ -703,17 +736,13 @@ function startAudio(station, entry, { live = false, fresh = false, offset = 0, r
     if (audio.readyState >= 1) preparePlayback();
   } else {
     loadAudio(audio, track, fresh);
+    if (audio === mobileAudio) audio.play().catch(() => {});
   }
 }
 
 function retryAudio(station, request) {
-  const { rotation, track, resume } = request;
-  if (request.live && !resume.heard) {
-    startAudio(station, selection(station, Date.now(), startedAt), { live: true, fresh: true });
-    return;
-  }
-  const offset = resume.heard ? resume.position : request.startAt ?? 0;
-  startAudio(station, { rotation, track }, { fresh: true, offset, resume });
+  const slot = selection(station, Date.now(), startedAt);
+  startAudio(station, slot, { failures: sameSlot(slot, request.entry) ? Math.min(4, request.failures + 1) : 0 });
 }
 
 function checkProgress(now) {
@@ -725,8 +754,6 @@ function checkProgress(now) {
   if (active.played && Math.abs(position - active.lastPosition) > 0.02) {
     active.lastPosition = position;
     active.progressAt = now;
-    if (active.resume.heard && !active.audio.seeking)
-      active.resume.position = Math.max(active.resume.position, position);
   }
   const limit = active.played ? stallTimeout : tuningStation ? tuningIdleTimeout : startupTimeout;
   if (now - active.progressAt > limit)
@@ -734,21 +761,14 @@ function checkProgress(now) {
 }
 
 function prepareLiveTune(station, request, now) {
-  if (!tuningStation || !request.live || request.resume.heard) return false;
+  if (!tuningStation || request.heard) return false;
   const remaining = request.entry.endsAt - now;
   const monotonicNow = performance.now();
   if (monotonicNow >= request.deadline) {
     playbackError(request);
     return true;
   }
-  if (remaining <= 0) {
-    startAudio(station, selection(station, now, startedAt), {
-      live: true, fresh: request.fresh, deadline: request.deadline
-    });
-    return true;
-  }
-
-  if (!request.fresh && !request.boundaryTrack && remaining <= boundaryPreloadLeadMs &&
+  if (!ios && request.failures === 0 && !request.boundaryTrack && remaining <= boundaryPreloadLeadMs &&
     monotonicNow - request.started >= boundaryPreloadDelayMs) {
     const { track } = selection(station, request.entry.endsAt, startedAt, false);
     request.boundaryTrack = track;
@@ -767,14 +787,10 @@ function updateBroadcast(retry = false, departingStation) {
   if (warmStation?.expiresAt <= now) releaseWarmStation();
   if (recentStation && (now >= recentStation.expiresAt || recentStation.audio.error ||
     recentStation.audio.networkState === networkLoading)) releaseRecentStation();
-  const slot = !active || !powered || departingStation ? selection(station, now, startedAt) : undefined;
-  const rotation = slot?.rotation ?? active.rotation;
-  const position = slot?.position ?? Math.min(
-    (active.track.start + active.audio.currentTime * 1000) / 1000, rotation.duration / 1000
-  );
-  const clock = formatTime(position);
+  const slot = selection(station, now, startedAt);
+  const clock = formatTime(slot.position);
   if (ui.position.textContent !== clock) ui.position.textContent = clock;
-  const programme = rotation.label;
+  const programme = slot.rotation.label;
   if (ui.program.textContent !== programme) {
     ui.program.hidden = !programme;
     ui.program.textContent = programme;
@@ -782,19 +798,23 @@ function updateBroadcast(retry = false, departingStation) {
   if (!powered) return;
 
   if (!active || departingStation) {
-    startAudio(station, slot, { live: true, departingStation });
+    startAudio(station, slot, { departingStation });
   } else if (retry) {
     retryAudio(station, active);
+  } else if (!sameSlot(slot, active.entry) && (!active.failed || active.retryAt !== undefined)) {
+    startAudio(station, slot);
   } else {
     const monotonicNow = performance.now();
     if (active.failed) {
       if (active.retryAt !== undefined && monotonicNow >= active.retryAt) retryAudio(station, active);
-      else if (active.recoverAtBoundary && now >= active.resume.recoverAt)
-        startAudio(station, selection(station, now, startedAt), { live: true });
     } else if (!prepareLiveTune(station, active, now) && !active.audio.ended) {
       if (!active.playRequested) active.startWhenBuffered();
       checkProgress(monotonicNow);
       if (!tuningStation && active.played && !active.failed) {
+        const { audio } = active;
+        const drift = slot.offset - audio.currentTime;
+        const rate = Math.abs(drift) < 0.20 ? 1 : 1 + Math.max(-0.04, Math.min(0.04, Math.round(drift * 6) / 100));
+        if (!audio.seeking && audio.playbackRate !== rate) audio.playbackRate = rate;
         preloadNext(station, active);
         preloadNearby(active);
       }
@@ -832,6 +852,9 @@ function togglePower() {
   hasUsedPower = true;
   powered = !powered;
   tuningStation = powered;
+  if (navigator.audioSession) {
+    try { navigator.audioSession.type = powered ? 'playback' : 'auto'; } catch {}
+  }
   if (powered) {
     enableTuningNoise();
     updateBroadcast();
@@ -844,6 +867,7 @@ function togglePower() {
     releaseAlternateWarmStation();
     releaseRecentStation();
     displayTrack();
+    updateMediaSession();
     ui.retry.hidden = true;
     displayStatus('Radio off');
   }
@@ -864,13 +888,66 @@ ui.louder.addEventListener('click', () => changeVolume(1));
 ui.power.addEventListener('click', togglePower);
 ui.retry.addEventListener('click', () => updateBroadcast(true));
 ui['station-logo'].addEventListener('error', () => { ui['station-logo'].hidden = true; });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) updateBroadcast(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    setTuningNoise(false, 60);
+    releaseLoadingStationPreviews();
+  }
+  updateBroadcast();
+  if (!document.hidden && powered && active?.heard && active.audio.paused && !active.audio.ended && !active.failed)
+    updateBroadcast(true);
+});
+function setMediaActions(actions) {
+  if (!mediaSession) return;
+  for (const [action, handler] of Object.entries(actions)) {
+    try { mediaSession.setActionHandler(action, handler); } catch {}
+  }
+}
+
+function setRadioMediaActions() {
+  setMediaActions({
+    play: () => {
+      if (!powered) togglePower();
+      else if (active?.failed) updateBroadcast(true);
+      else if (active?.audio.paused) {
+        updateBroadcast();
+        active?.audio.play().catch(() => {});
+      }
+    },
+    pause: () => { if (powered) togglePower(); },
+    stop: () => { if (powered) togglePower(); },
+    previoustrack: () => seek(-1),
+    nexttrack: () => seek(1)
+  });
+}
+setRadioMediaActions();
+
+window.radioDeck = {
+  setActive(selected) {
+    radioDeckActive = selected;
+    if (selected) {
+      setRadioMediaActions();
+      if (resumeRadio) togglePower();
+      else {
+        updateMediaSession();
+        preloadInitialStation();
+      }
+    } else {
+      resumeRadio = powered;
+      if (powered) togglePower();
+      else releaseWarmStation();
+    }
+  },
+  get volume() { return volume; },
+  changeVolume,
+  setMediaActions
+};
 if (window.ResizeObserver) {
   new window.ResizeObserver(fitMarquee).observe(ui['track-marquee']);
 }
 reducedMotion?.addEventListener('change', fitMarquee);
 document.addEventListener('keydown', event => {
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (!radioDeckActive || event.altKey || event.ctrlKey || event.metaKey) return;
   const actions = {
     ArrowLeft: () => seek(-1),
     ArrowRight: () => seek(1),

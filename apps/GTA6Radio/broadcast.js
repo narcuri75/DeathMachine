@@ -1,6 +1,8 @@
 'use strict';
 
 window.RadioSchedule = (() => {
+  const epoch = Date.UTC(2026, 11, 1);
+
   function rotation(recordings, baseUrl, label = '') {
     let duration = 0;
     const tracks = recordings.map(recording => {
@@ -35,14 +37,14 @@ window.RadioSchedule = (() => {
     return rotation.tracks[first];
   }
 
-  function localBlock(station, time) {
+  function utcBlock(station, time) {
     const date = new Date(time);
     const { dawn, dusk } = station.programming;
-    const boundary = (dayOffset, minute) => new Date(
-      date.getFullYear(), date.getMonth(), date.getDate() + dayOffset,
+    const boundary = (dayOffset, minute) => Date.UTC(
+      date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + dayOffset,
       Math.floor(minute / 60), minute % 60
-    ).getTime();
-    const minutes = date.getHours() * 60 + date.getMinutes();
+    );
+    const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
     if (minutes < dawn)
       return { rotation: station.night, opensAt: boundary(-1, dusk), closesAt: boundary(0, dawn) };
     if (minutes < dusk)
@@ -51,7 +53,7 @@ window.RadioSchedule = (() => {
   }
 
   function startBlock(station, epoch, beginsAt) {
-    const { rotation, opensAt, closesAt } = localBlock(station, beginsAt);
+    const { rotation, opensAt, closesAt } = utcBlock(station, beginsAt);
     const phase = Math.max(0, opensAt - epoch) % rotation.duration;
     const offset = trackAt(rotation, phase).start;
     const atClosing = (offset + closesAt - beginsAt) % rotation.duration;
@@ -90,18 +92,5 @@ window.RadioSchedule = (() => {
     return left.beginsAt === right.beginsAt && left.cycle === right.cycle && left.track === right.track;
   }
 
-  function nextRecording(station, current, time, epoch) {
-    if (station.programming) {
-      const { rotation, opensAt } = localBlock(station, time);
-      if (rotation !== current.rotation) {
-        const phase = Math.max(0, opensAt - epoch) % rotation.duration;
-        return { rotation, track: trackAt(rotation, phase) };
-      }
-    }
-    const { rotation, track } = current;
-    const index = (rotation.tracks.indexOf(track) + 1) % rotation.tracks.length;
-    return { rotation, track: rotation.tracks[index] };
-  }
-
-  return { prepare, selection, sameSlot, nextRecording };
+  return { epoch, prepare, selection, sameSlot };
 })();

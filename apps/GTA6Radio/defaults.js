@@ -1,1 +1,1 @@
-window.radioDefaults = { startedAt: Date.now(), station: "", volume: 55 };
+window.radioDefaults = { station: "", volume: 55 };
