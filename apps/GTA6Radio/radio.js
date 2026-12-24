@@ -6,10 +6,10 @@ const storageKey = desktopAudio ? 'gta6-radio-settings' : 'gta6-radio-html-setti
 const olderAudio = 'https://audio.gtamusic.fun/stations/';
 const backupAudio = 'https://gtaradio.online/';
 // Each source remembers when its stations last failed to load.
-const createSource = name => ({ name, failures: new Map() });
-const leonidaPedia = createSource('LeonidaPedia');
-const gtaMusic = createSource('gtamusic.fun');
-const backupSource = createSource('gtaradio.online');
+const createSource = (name, address) => ({ name, address, failures: new Map() });
+const leonidaPedia = createSource('LeonidaPedia', library);
+const gtaMusic = createSource('gtamusic.fun', olderAudio);
+const backupSource = createSource('gtaradio.online', backupAudio);
 const { epoch: startedAt, prepare, selection, sameSlot, labelAt } = window.RadioSchedule;
 const ui = Object.fromEntries([
   'status', 'channel', 'station', 'station-logo', 'needle', 'position', 'program', 'level', 'prev', 'next',
@@ -59,6 +59,8 @@ const defaults = window.radioDefaults || {};
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const mobileAudio = ios ? new Audio() : undefined;
+// Apple's player stops to buffer again whenever the playback speed changes.
+const fixedSpeed = ios || /^Apple/.test(navigator.vendor);
 const mediaSession = navigator.mediaSession;
 // Settings saved before the older games were added hold a single GTA 6 station.
 const savedStations = saved?.stations || { vi: saved?.station || defaults.station };
@@ -95,21 +97,28 @@ let notice = '';
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const preloadWindow = 30;
 const preloadHeadroom = 6;
+const neighborHeadroom = 20;
+const neighborReleaseHeadroom = 8;
 const shortRecordingLimit = 6;
-const nearbyHeadroom = 8;
-const alternateHeadroom = 12;
+const alternateHeadroom = 25;
 const seekHoverDelayMs = 150;
 const minimumPreloadHeadroom = 3;
 const networkIdle = 1;
 const networkLoading = 2;
-// How long to wait for sound before asking for the stream again. A stream that is still delivering data
-// gets longer, because starting over would only throw away what a slow connection has loaded.
+// How long to wait for sound before checking the connection. Asking for the stream again throws away what a
+// slow connection has loaded, so that only happens when nothing arrives and a new request could do better.
 const signalTimeouts = [5000, 10000, 20000, 30000];
-const slowSignalFactor = 3;
-const signalQuietTime = 1500;
-const measuredBufferWait = 500;
+const signalQuietTime = 3000;
+const slowSignalLimit = 90000;
+const offlinePatience = 12000;
+// A long recording starts with an index of up to several megabytes, and browsers do not report its progress.
+// The longer the recording, the bigger the index.
+const indexPatience = [15000, 45000, 90000];
+const indexPatiencePerSecond = 5.5;
+const laggyResponseMs = 600;
+const connectionRecheckMs = 1500;
 const sourceRecheckMs = 10 * 60 * 1000;
-const siteCheckTimeout = 4000;
+const responseTimeout = 2500;
 const stallTimeout = 4500;
 // Changing stations: the old one breaks up into the fuzz, the dial passes others, the new one breaks through.
 const departureMs = 450;
@@ -117,7 +126,10 @@ const arrivalMs = 600;
 const minimumFuzzMs = 250;
 const flutterMs = 45;
 const tuningLeadInSeconds = 3;
-const fastTuningLeadInSeconds = 1.6;
+// Audio has to load this much faster than it plays. Slower connections need a bigger reserve first.
+const steadyLoadingRate = 1.5;
+const slowLeadInSeconds = 10;
+const slowLeadInWait = 15;
 const handoffBufferWaitLimit = 2000;
 const recentStationLifetime = 30000;
 const initialMetadataLifetime = 15000;
@@ -853,14 +865,15 @@ function preloadNearby(request) {
   if (ios || document.hidden) return;
   const { audio } = request;
   const ahead = bufferedAhead(audio);
-  if (ahead < minimumPreloadHeadroom) {
+  // The neighboring stations never get to compete with the one being heard.
+  if (ahead < neighborReleaseHeadroom) {
     releaseLoadingStationPreviews();
     return;
   }
   if (audio.networkState === networkLoading && warmStation?.audio.networkState === networkLoading &&
     alternateWarmStation?.audio.networkState === networkLoading) releaseAlternateWarmStation();
   if (stations.length < 2 || audio.readyState < 3 || audio.currentTime - request.firstPosition < 0.2 ||
-    ahead < preloadHeadroom || secondsLeft(request) < preloadWindow ||
+    ahead < neighborHeadroom || secondsLeft(request) < preloadWindow ||
     standby?.following?.audio.networkState === networkLoading ||
     (standby && !standby.audio.error &&
       (standby.audio.readyState < 3 || standby.audio.networkState === networkLoading))) return;
@@ -877,7 +890,7 @@ function preloadNearby(request) {
   if (stationMatches(warmStation, station, entry)) {
     const candidate = warmStation;
     const upcoming = candidate.audio;
-    if (!candidate.preloadStarted && upcoming.readyState >= 1 && ahead >= nearbyHeadroom) {
+    if (!candidate.preloadStarted && upcoming.readyState >= 1) {
       if (alternateWarmStation?.audio.networkState === networkLoading) releaseAlternateWarmStation();
       candidate.preloadStarted = true;
       upcoming.preload = 'auto';
@@ -898,11 +911,11 @@ function preloadNearby(request) {
   preloadStationMetadata(station, entry);
 }
 
-function playbackError(request, { retryable = true, timedOut = false } = {}) {
+function playbackError(request, { retryable = true, timedOut = false, sourceSilent = false } = {}) {
   if (active !== request || request.failed) return;
   request.failed = true;
   const delay = timedOut || request.failures === 0 ? 350 : Math.min(15000, 4000 * request.failures);
-  const sourceSuspect = !request.heard && (request.failures > 0 || playingStation().source.failures.size > 0);
+  const sourceSuspect = !request.heard && (sourceSilent || request.failures > 0 || playingStation().source.failures.size > 0);
   if (retryable && sourceSuspect) checkSource(request, delay);
   else if (retryable) request.retryAt = performance.now() + delay;
   clearPlaybackFade(request);
@@ -914,20 +927,24 @@ function playbackError(request, { retryable = true, timedOut = false } = {}) {
   else displayStatus(ui.retry.hidden ? 'Buffering' : 'Signal lost');
 }
 
-// Tells a source that is down apart from a connection that is down.
-async function siteReachable() {
-  if (navigator.onLine === false) return false;
-  if (!location.protocol.startsWith('http')) return true;
+// Any answer counts, even an error page. No audio is requested.
+async function responds(address) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), siteCheckTimeout);
+  const timer = setTimeout(() => controller.abort(), responseTimeout);
   try {
-    await fetch('defaults.js?check=' + Date.now(), { method: 'HEAD', cache: 'no-store', signal: controller.signal });
+    await fetch(address, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', signal: controller.signal });
     return true;
   } catch {
     return false;
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Tells a source that is down apart from a connection that is down.
+async function siteReachable() {
+  if (navigator.onLine === false) return false;
+  return !location.protocol.startsWith('http') || responds('defaults.js?check=' + Date.now());
 }
 
 // Runs when a station keeps failing. Until it decides, the request has no retry time and waits.
@@ -979,12 +996,35 @@ function finishPlaybackFade() {
   applyPlaybackVolume(active);
 }
 
-function bufferedAhead(audio, position = audio.currentTime) {
-  for (let i = 0; i < audio.buffered.length; i++) {
-    if (audio.buffered.start(i) <= position + 0.025 && audio.buffered.end(i) > position)
-      return audio.buffered.end(i) - position;
+// Chrome works out buffered times from file positions and counts the index at the start of a long recording as
+// audio. The loaded part then shows up as a separate range, too late by the same amount.
+const bufferShifts = new WeakMap();
+
+function bufferShift(audio) {
+  const known = bufferShifts.get(audio);
+  if (known?.src === audio.src) return known.shift;
+  const { buffered, currentTime, duration } = audio;
+  if (audio.seeking || !(duration > 600)) return 0;
+  for (let i = 0; i + 1 < buffered.length; i++) {
+    const shift = buffered.start(i + 1) - buffered.start(i);
+    if (buffered.start(i) <= currentTime + 0.025 && buffered.end(i) > currentTime && shift < duration * 0.03) {
+      bufferShifts.set(audio, { src: audio.src, shift });
+      return shift;
+    }
   }
   return 0;
+}
+
+function bufferedAhead(audio, position = audio.currentTime) {
+  const shift = bufferShift(audio);
+  let ahead = 0;
+  for (let i = 0; i < audio.buffered.length; i++) {
+    const start = audio.buffered.start(i);
+    const end = audio.buffered.end(i);
+    if (start <= position + 0.025 && end > position) ahead = Math.max(ahead, end - position);
+    if (shift && start - shift <= position + 0.025 && start > position) ahead = Math.max(ahead, end - shift - position);
+  }
+  return ahead;
 }
 
 function hasAudioAhead(audio, seconds, position = audio.currentTime) {
@@ -992,10 +1032,43 @@ function hasAudioAhead(audio, seconds, position = audio.currentTime) {
   return remaining > 0 && bufferedAhead(audio, position) >= Math.max(0, Math.min(seconds, remaining) - 0.04);
 }
 
-// In a long recording the browser can report only about two seconds buffered ahead, however much it holds.
-// Its own "enough data" state settles it when the measured amount falls short.
-function hasEnoughAudio(audio, seconds) {
-  return audio.readyState === 4 || hasAudioAhead(audio, seconds);
+function trackLoading(request) {
+  request.loadingSince = performance.now();
+  request.readySince = undefined;
+  request.loadedFrom = request.audio.currentTime + bufferedAhead(request.audio);
+}
+
+// Whether the station can start, or start again, without running dry a moment later.
+function canKeepPlaying(request) {
+  const { audio } = request;
+  const now = performance.now();
+  if (audio.readyState < 3) {
+    request.readySince = undefined;
+    return false;
+  }
+  request.readySince ??= now;
+  if (!hasAudioAhead(audio, tuningLeadInSeconds)) {
+    // Some browsers do not say how much they hold. Then their own "enough data" state has to do.
+    return audio.readyState === 4 && now - request.readySince >= (bufferedAhead(audio) < 0.5 ? 1500 : 6000);
+  }
+  const waited = (now - request.loadingSince) / 1000;
+  const loaded = audio.currentTime + bufferedAhead(audio) - request.loadedFrom;
+  return hasAudioAhead(audio, slowLeadInSeconds) || loaded >= waited * steadyLoadingRate || waited >= slowLeadInWait;
+}
+
+// After running dry, wait for a reserve instead of playing every bit of audio as it arrives. Apple's player
+// does this by itself, and pausing it could stop the radio for good while the phone is locked.
+function holdForReserve(request) {
+  if (fixedSpeed || request.held || request.audio.paused || secondsLeft(request) < tuningLeadInSeconds) return;
+  request.held = true;
+  trackLoading(request);
+  request.audio.pause();
+}
+
+function releaseHold(request) {
+  if (!canKeepPlaying(request)) return;
+  request.held = false;
+  request.audio.play().catch(error => playbackError(request, { retryable: error.name !== 'NotAllowedError' }));
 }
 
 function primeStation(request) {
@@ -1010,8 +1083,7 @@ function primeStation(request) {
       return;
     }
     prepareLiveTune(playingStation(), request, broadcastTime);
-    if (audio.paused || audio.ended || audio.seeking || audio.readyState < 3 ||
-      !hasEnoughAudio(audio, request.primeHeadroom)) {
+    if (audio.paused || audio.ended || audio.seeking || !canKeepPlaying(request)) {
       request.primeAt = undefined;
       return;
     }
@@ -1072,7 +1144,7 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
   const request = {
     audio, track, rotation, entry, failures, listeners, started, progressAt: started, tuningMuted: tuningStation,
     resumeAt,
-    lastPosition: 0, playRequested: false, played: false, failed: false
+    checkAt: 0, lastPosition: 0, playRequested: false, played: false, failed: false
   };
   active = request;
   audio.playbackRate = 1;
@@ -1109,8 +1181,8 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
     }
     try { if (Math.abs(audio.currentTime - startAt) > 0.20) audio.currentTime = startAt; }
     catch { playbackError(request); return; }
-    request.preparedAt = performance.now();
-    request.startAt = startAt;
+    request.preparedAt = request.loadingSince = performance.now();
+    request.startAt = request.loadedFrom = startAt;
     startWhenBuffered();
   }
 
@@ -1123,8 +1195,9 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
 
     const now = performance.now();
     const waited = now - request.preparedAt;
-    const fast = tuningStation && audio.readyState === 4 && now - request.started < 400;
-    const leadIn = fresh ? 0.9 : !tuningStation ? 0.25 : fast ? fastTuningLeadInSeconds : tuningLeadInSeconds;
+    // The next song on the same station starts right away. Everything else needs a reserve first.
+    const handoff = !tuningStation && !fresh;
+    const leadIn = handoff ? 0.25 : tuningLeadInSeconds;
     if (resumeAt === undefined && !request.aligned && !ios) {
       const current = selection(station, Date.now(), startedAt, false);
       if (sameSlot(current, entry) && current.offset - audio.currentTime >= 0.5 &&
@@ -1136,9 +1209,7 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
         return;
       }
     }
-    if (!hasAudioAhead(audio, leadIn) && !(audio.readyState === 4 && waited >= measuredBufferWait) &&
-      (tuningStation || waited < handoffBufferWaitLimit)) return;
-    request.primeHeadroom = fast || fresh ? 1.2 : 2.4;
+    if (handoff ? !hasAudioAhead(audio, leadIn) && waited < handoffBufferWaitLimit : !canKeepPlaying(request)) return;
     request.playRequested = true;
     if (audio !== mobileAudio || audio.paused) {
       audio.play().catch(error => playbackError(request, { retryable: error.name !== 'NotAllowedError' }));
@@ -1168,7 +1239,7 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
       request.firstPosition = audio.currentTime;
     }
     request.played = true;
-    if (tuningStation && !ios) {
+    if (tuningStation) {
       primeStation(request);
       return;
     }
@@ -1180,8 +1251,12 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
     request.waiting = true;
     request.waitingPosition = audio.currentTime;
     suspendLookahead();
-    if (tuningStation) request.primeAt = undefined;
-    else displayStatus('Buffering');
+    if (tuningStation) {
+      request.primeAt = undefined;
+      return;
+    }
+    displayStatus('Buffering');
+    if (request.heard) holdForReserve(request);
   });
   listen('timeupdate', () => {
     if (active !== request || request.failed) return;
@@ -1240,22 +1315,54 @@ function retryAudio(station, request) {
 }
 
 function checkProgress(now) {
-  if (!active.heard) {
-    // With a backup to turn to, the main source gets one short retry.
-    const attempt = !onBackup && tunedStation.backup && active.failures === 1 ? 0 : active.failures;
-    const limit = signalTimeouts[Math.min(attempt, signalTimeouts.length - 1)];
-    const waited = now - active.started;
-    const quiet = now - (active.dataAt ?? active.started) >= signalQuietTime;
-    if (waited >= limit && (quiet || waited >= limit * slowSignalFactor)) playbackError(active, { timedOut: true });
+  const request = active;
+  const position = request.audio.currentTime;
+  if (request.heard && Math.abs(position - request.lastPosition) > 0.02) {
+    request.lastPosition = position;
+    request.progressAt = now;
     return;
   }
-  const position = active.audio.currentTime;
-  if (Math.abs(position - active.lastPosition) > 0.02) {
-    active.lastPosition = position;
-    active.progressAt = now;
+  if (request.checking || now < request.checkAt) return;
+  const limit = request.heard ? stallTimeout : signalTimeouts[Math.min(request.failures, signalTimeouts.length - 1)];
+  const waited = now - (request.heard ? request.progressAt : request.started);
+  if (waited < limit || (receivingData(request, now) && waited < slowSignalLimit)) return;
+  checkConnection(request);
+}
+
+function receivingData(request, now) {
+  return now - (request.dataAt ?? request.started) < signalQuietTime;
+}
+
+// Nothing has arrived for a while. Decide between more patience and a new request.
+async function checkConnection(request) {
+  const { audio } = request;
+  const askedAt = performance.now();
+  const lastProgress = request.progressAt;
+  const { heard } = request;
+  request.checking = true;
+  let responseMs = Infinity;
+  const [answers, online] = await Promise.all([
+    responds(playingStation().source.address).then(answered => {
+      if (answered) responseMs = performance.now() - askedAt;
+      return answered;
+    }),
+    siteReachable()
+  ]);
+  if (active !== request || request.failed) return;
+  request.checking = false;
+  const now = performance.now();
+  // Sound or data turned up in the meantime.
+  if (request.heard !== heard || request.progressAt !== lastProgress || request.dataAt > askedAt) return;
+  let patience = 0;
+  if (!answers && !online) patience = offlinePatience;
+  else if (answers && audio.readyState === 0 && (request.track.cues || responseMs >= laggyResponseMs))
+    patience = Math.max(indexPatience[Math.min(request.failures, indexPatience.length - 1)],
+      Math.min(45000, request.rotation.duration / 1000 * indexPatiencePerSecond));
+  if (now - (heard ? request.progressAt : request.started) < patience) {
+    request.checkAt = now + connectionRecheckMs;
+    return;
   }
-  if (now - active.progressAt > stallTimeout)
-    playbackError(active, { timedOut: true });
+  playbackError(request, { timedOut: true, sourceSilent: !answers });
 }
 
 function prepareLiveTune(station, request, now) {
@@ -1271,6 +1378,14 @@ function prepareLiveTune(station, request, now) {
       standby = preloadRecording(track);
     }
   }
+}
+
+// Closes a small gap to the broadcast clock by playing slightly faster or slower.
+function followBroadcast({ audio, entry, track }, now) {
+  const expected = track.from + (now - entry.endsAt + track.end - track.start) / 1000;
+  const drift = expected - audio.currentTime;
+  const rate = Math.abs(drift) < 0.20 ? 1 : 1 + Math.max(-0.04, Math.min(0.04, Math.round(drift * 6) / 100));
+  if (!audio.seeking && audio.playbackRate !== rate) audio.playbackRate = rate;
 }
 
 function updateBroadcast(retry = false, departingStation) {
@@ -1315,13 +1430,10 @@ function updateBroadcast(retry = false, departingStation) {
     } else if (!active.audio.ended) {
       prepareLiveTune(station, active, now);
       if (!active.playRequested) active.startWhenBuffered();
+      if (active.held) releaseHold(active);
       checkProgress(monotonicNow);
-      if (!tuningStation && active.played && !active.failed) {
-        const { audio, entry, track } = active;
-        const expected = track.from + (now - entry.endsAt + track.end - track.start) / 1000;
-        const drift = expected - audio.currentTime;
-        const rate = Math.abs(drift) < 0.20 ? 1 : 1 + Math.max(-0.04, Math.min(0.04, Math.round(drift * 6) / 100));
-        if (!audio.seeking && audio.playbackRate !== rate) audio.playbackRate = rate;
+      if (!tuningStation && active.played && !active.failed && !active.held) {
+        if (!fixedSpeed) followBroadcast(active, now);
         preloadNext(station, active);
         preloadNearby(active);
       }
@@ -1478,7 +1590,7 @@ document.addEventListener('visibilitychange', () => {
     releaseLoadingStationPreviews();
   }
   updateBroadcast();
-  if (!document.hidden && powered && active?.heard && active.audio.paused && !active.audio.ended && !active.failed)
+  if (!document.hidden && powered && active?.heard && active.audio.paused && !active.held && !active.audio.ended && !active.failed)
     updateBroadcast(true);
 });
 function setMediaActions(actions) {
@@ -1495,7 +1607,7 @@ function setRadioMediaActions() {
       else if (active?.failed) updateBroadcast(true);
       else if (active?.audio.paused) {
         updateBroadcast();
-        active?.audio.play().catch(() => {});
+        if (!active?.held) active?.audio.play().catch(() => {});
       }
     },
     pause: () => { if (powered) togglePower(); },
