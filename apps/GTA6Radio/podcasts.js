@@ -206,7 +206,7 @@
     episodeButtons.push(button);
   });
 
-  function selectDeck(podcasts) {
+  function selectDeck(podcasts, moveFocus = true) {
     if (podcastSelected === podcasts) return;
     podcastSelected = podcasts;
     radioPanel.classList.toggle('is-front', !podcasts);
@@ -215,7 +215,7 @@
     ui.controls.inert = !podcasts;
     showRadio.hidden = !podcasts;
     showPodcasts.hidden = podcasts;
-    (podcasts ? showRadio : showPodcasts).focus({ preventScroll: true });
+    if (moveFocus) (podcasts ? showRadio : showPodcasts).focus({ preventScroll: true });
     if (podcasts) {
       radio.setActive(false);
       radio.setMediaActions({
@@ -240,6 +240,13 @@
     }
   }
 
+  // Only GTA 6 has podcasts, so the other games show the radio deck on its own.
+  function updateAvailability() {
+    if (!radio.hasPodcasts) selectDeck(false, false);
+    podcastPanel.parentElement.parentElement.classList.toggle('radio-only', !radio.hasPodcasts);
+  }
+
+  document.addEventListener('radiogamechange', updateAvailability);
   showRadio.addEventListener('click', () => selectDeck(false));
   showPodcasts.addEventListener('click', () => selectDeck(true));
   ui.back.addEventListener('click', () => seekEpisode(position() - 15));
@@ -279,4 +286,5 @@
   window.addEventListener('pagehide', savePosition);
   updateEpisode();
   updateVolume();
+  updateAvailability();
 })();

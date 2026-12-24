@@ -8,7 +8,10 @@ window.RadioSchedule = (() => {
     const tracks = recordings.map(recording => {
       const start = duration;
       duration += Math.round(recording.seconds * 1000);
-      return { url: new URL(recording.src, baseUrl).href, label: recording.label, start, end: duration };
+      return {
+        url: new URL(recording.src, baseUrl).href, label: recording.label, cues: recording.cues,
+        from: recording.from || 0, start, end: duration
+      };
     });
     return { tracks, duration, label };
   }
@@ -83,14 +86,25 @@ window.RadioSchedule = (() => {
     const track = trackAt(rotation, position);
     return {
       rotation, cycle, track, beginsAt: block.beginsAt, position: position / 1000,
-      offset: (position - track.start) / 1000,
+      offset: track.from + (position - track.start) / 1000,
       endsAt: time + track.end - position
     };
+  }
+
+  // A long recording holds many songs, so its label depends on how far into it we are.
+  function labelAt(track, offset) {
+    if (!track.cues) return track.label;
+    let label = '';
+    for (const [start, title] of track.cues) {
+      if (start > offset) break;
+      label = title;
+    }
+    return label;
   }
 
   function sameSlot(left, right) {
     return left.beginsAt === right.beginsAt && left.cycle === right.cycle && left.track === right.track;
   }
 
-  return { epoch, prepare, selection, sameSlot };
+  return { epoch, prepare, selection, sameSlot, labelAt };
 })();

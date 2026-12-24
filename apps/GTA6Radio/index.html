@@ -3,23 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: https://leonidapedia.wiki; media-src https://leonidapedia.wiki; connect-src https://leonidapedia.wiki; worker-src 'self'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data: https://leonidapedia.wiki; media-src https://leonidapedia.wiki https://audio.gtamusic.fun; connect-src https://leonidapedia.wiki; worker-src 'self'; base-uri 'none'">
   <title>GTA 6 Radio</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="preconnect" href="https://leonidapedia.wiki">
-  <link rel="stylesheet" href="radio.css?v=7">
+  <link rel="preconnect" href="https://audio.gtamusic.fun">
+  <link rel="stylesheet" href="radio.css?v=9">
   <script src="defaults.js?v=2" defer></script>
   <script src="stations.js" defer></script>
-  <script src="broadcast.js?v=2" defer></script>
-  <script src="radio.js?v=20" defer></script>
-  <script src="podcasts.js?v=3" defer></script>
+  <script src="older-stations.js" defer></script>
+  <script src="older-logos.js" defer></script>
+  <script src="broadcast.js?v=3" defer></script>
+  <script src="radio.js?v=23" defer></script>
+  <script src="podcasts.js?v=4" defer></script>
 </head>
 <body>
-  <main class="deck-player" aria-label="GTA 6 audio">
+  <main class="deck-player" aria-label="GTA radio">
+  <div class="game-picker" role="group" aria-label="Game">
+    <button type="button" data-game="gta3" aria-label="GTA 3" title="GTA 3" aria-pressed="false"><img src="game-gta3.webp" alt=""></button>
+    <button type="button" data-game="vc" aria-label="GTA Vice City" title="GTA Vice City" aria-pressed="false"><img src="game-vc.webp" alt=""></button>
+    <button type="button" data-game="sa" aria-label="GTA San Andreas" title="GTA San Andreas" aria-pressed="false"><img src="game-sa.webp" alt=""></button>
+    <button type="button" data-game="iv" aria-label="GTA 4" title="GTA 4" aria-pressed="false"><img src="game-iv.webp" alt=""></button>
+    <button type="button" data-game="v" aria-label="GTA 5" title="GTA 5" aria-pressed="false"><img src="game-v.webp" alt=""></button>
+    <button type="button" data-game="vi" aria-label="GTA 6" title="GTA 6" aria-pressed="true"><img src="game-vi.webp" alt=""></button>
+  </div>
   <div class="deck-stack">
   <section id="radio-deck" class="receiver deck is-front" aria-label="GTA 6 Radio">
     <header class="faceplate">
-      <span class="wordmark">GTA 6 <strong>RADIO</strong></span>
+      <span class="wordmark"><span id="game-name">GTA 6</span> <strong>RADIO</strong></span>
       <span class="vent" aria-hidden="true"></span>
       <button id="show-radio" class="deck-switch" type="button" aria-label="Switch to radio" hidden></button>
     </header>

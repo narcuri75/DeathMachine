@@ -3,21 +3,26 @@
 const library = 'https://leonidapedia.wiki/';
 const desktopAudio = window.radioDesktopAudio;
 const storageKey = desktopAudio ? 'gta6-radio-settings' : 'gta6-radio-html-settings';
-const { epoch: startedAt, prepare, selection, sameSlot } = window.RadioSchedule;
+const olderAudio = 'https://audio.gtamusic.fun/stations/';
+const { epoch: startedAt, prepare, selection, sameSlot, labelAt } = window.RadioSchedule;
 const ui = Object.fromEntries([
   'status', 'channel', 'station', 'station-logo', 'needle', 'position', 'program', 'level', 'prev', 'next',
-  'power', 'quieter', 'louder', 'retry', 'source', 'track-marquee', 'marquee-strip', 'track-text', 'track-repeat'
+  'power', 'quieter', 'louder', 'retry', 'source', 'track-marquee', 'marquee-strip', 'track-text', 'track-repeat', 'radio-deck', 'game-name'
 ].map(id => [id, document.getElementById(id)]));
 
-const stations = (window.radioStations || []).map(station => prepare(station, library))
-  .filter(station => station.regular.duration > 0);
-const dialTicks = stations.map((_, position) => {
-  const tick = document.createElement('span');
-  tick.className = 'dial-tick';
-  tick.style.left = stations.length > 1 ? (position * 100 / (stations.length - 1)) + '%' : '0%';
-  return tick;
-});
-ui.needle.before(...dialTicks);
+function createGame(game, audioBase) {
+  const stations = game.stations.map(station => prepare(station, audioBase))
+    .filter(station => station.regular.duration > 0);
+  return { ...game, stations, index: 0 };
+}
+
+const games = [
+  ...(window.olderRadioGames || []).map(game => createGame(game, olderAudio)),
+  createGame({
+    id: 'vi', name: 'GTA 6', page: library + 'radio/', source: 'LeonidaPedia', stations: window.radioStations || []
+  }, library)
+];
+const gameButtons = [...document.querySelectorAll('[data-game]')];
 
 let saved;
 try { saved = JSON.parse(localStorage.getItem(storageKey)); } catch {}
@@ -27,7 +32,13 @@ const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const mobileAudio = ios ? new Audio() : undefined;
 const mediaSession = navigator.mediaSession;
-let index = Math.max(0, stations.findIndex(station => station.id === (saved?.station || defaults.station)));
+// Settings saved before the older games were added hold a single GTA 6 station.
+const savedStations = saved?.stations || { vi: saved?.station || defaults.station };
+for (const entry of games)
+  entry.index = Math.max(0, entry.stations.findIndex(station => station.id === savedStations[entry.id]));
+let game = games.find(entry => entry.id === saved?.game) || games.at(-1);
+let { stations, index } = game;
+let dialTicks = [];
 let volume = saved?.volume ?? defaults.volume ?? 55;
 volume = Number.isFinite(volume) ? Math.max(0, Math.min(100, volume)) : 55;
 let powered = false;
@@ -101,7 +112,9 @@ function currentStation() {
 
 function saveSettings() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ station: currentStation()?.id, volume }));
+    game.index = index;
+    const tuned = Object.fromEntries(games.map(entry => [entry.id, entry.stations[entry.index]?.id]));
+    localStorage.setItem(storageKey, JSON.stringify({ game: game.id, stations: tuned, volume }));
   } catch {}
 }
 
@@ -175,8 +188,8 @@ function holdPlaybackForNoise() {
 }
 
 function fadeInPlayback(request) {
-  if (noiseSource && noiseStopTimer === undefined && noise.context.state === 'running' && volume > 0) {
-    clearPlaybackFade(request);
+  clearPlaybackFade(request);
+  if (!document.hidden && noiseSource && noiseStopTimer === undefined && noise.context.state === 'running' && volume > 0) {
     request.fadeStartedAt = performance.now();
     request.fadeTimer = setInterval(() => applyPlaybackVolume(request), 12);
   }
@@ -239,6 +252,23 @@ function updateControls() {
   ui.louder.disabled = volume === 100;
 }
 
+function displayGame() {
+  for (const tick of dialTicks) tick.remove();
+  dialTicks = stations.map((_, position) => {
+    const tick = document.createElement('span');
+    tick.className = 'dial-tick';
+    tick.style.left = stations.length > 1 ? (position * 100 / (stations.length - 1)) + '%' : '0%';
+    return tick;
+  });
+  ui.needle.before(...dialTicks);
+  ui['game-name'].textContent = game.name;
+  ui['radio-deck'].setAttribute('aria-label', game.name + ' Radio');
+  ui.source.textContent = 'Station audio from ' + (game.source || 'gtamusic.fun') + ' \u2197';
+  document.title = game.name + ' Radio';
+  for (const button of gameButtons)
+    button.setAttribute('aria-pressed', String(button.dataset.game === game.id));
+}
+
 function displayStation() {
   const station = currentStation();
   if (!station) {
@@ -248,10 +278,12 @@ function displayStation() {
   ui.station.textContent = station.name;
   ui.channel.textContent = pad(index + 1) + ' / ' + pad(stations.length);
   ui.needle.style.left = dialTicks[index].style.left;
-  ui.source.href = library + 'radio/' + station.slug;
+  ui.source.href = game.page + station.slug;
   const logo = ui['station-logo'];
-  logo.hidden = !station.logo;
-  if (station.logo) logo.src = new URL(station.logo, library).href;
+  const logoSource = station.logo ? new URL(station.logo, library).href :
+    window.olderRadioLogos?.[game.id + '/' + station.id];
+  logo.hidden = !logoSource;
+  if (logoSource) logo.src = logoSource;
   else logo.removeAttribute('src');
 }
 
@@ -277,21 +309,21 @@ function fitMarquee() {
   ], { duration, iterations: Infinity });
 }
 
-function displayTrack(track) {
-  const label = track?.label || '';
+function displayTrack(label = '') {
   const viewport = ui['track-marquee'];
   const text = ui['track-text'];
-  if (text.textContent === label) return;
+  if (text.textContent === label) return false;
   text.textContent = label;
   ui['track-repeat'].textContent = label;
   viewport.title = label;
   fitMarquee();
+  return true;
 }
 
-function updateMediaSession(track) {
+function updateMediaSession(label) {
   if (!mediaSession) return;
-  if (track && window.MediaMetadata) {
-    mediaSession.metadata = new MediaMetadata({ title: track.label || currentStation().name, artist: currentStation().name });
+  if (label !== undefined && window.MediaMetadata) {
+    mediaSession.metadata = new MediaMetadata({ title: label || currentStation().name, artist: currentStation().name });
   } else {
     mediaSession.metadata = null;
   }
@@ -414,6 +446,8 @@ function suspendLookahead() {
 function preloadRecording(track) {
   const audio = new Audio();
   audio.preload = 'auto';
+  if (track.from)
+    audio.addEventListener('loadedmetadata', () => { audio.currentTime = track.from; }, { once: true });
   loadAudio(audio, track);
   return { audio, track };
 }
@@ -430,11 +464,16 @@ function preloadAfterShortRecording(station, next) {
   standby.following = preloadRecording(track);
 }
 
+function secondsLeft({ audio, track }) {
+  // A recording can run on past the part that belongs to this track.
+  const end = track.from + (track.end - track.start) / 1000;
+  return (track.cues ? end : Number.isFinite(audio.duration) ? audio.duration : end) - audio.currentTime;
+}
+
 function preloadNext(station, request) {
   if (ios) return;
-  const { audio, track } = request;
-  const duration = Number.isFinite(audio.duration) ? audio.duration : (track.end - track.start) / 1000;
-  const remaining = duration - audio.currentTime;
+  const { audio } = request;
+  const remaining = secondsLeft(request);
   if (!hasAudioAhead(audio, minimumPreloadHeadroom)) {
     suspendLookahead();
     return;
@@ -470,7 +509,7 @@ function preloadNearby(request) {
   if (audio.networkState === networkLoading && warmStation?.audio.networkState === networkLoading &&
     alternateWarmStation?.audio.networkState === networkLoading) releaseAlternateWarmStation();
   if (stations.length < 2 || audio.readyState < 3 || audio.currentTime - request.firstPosition < 0.2 ||
-    ahead < preloadHeadroom || audio.duration - audio.currentTime < preloadWindow ||
+    ahead < preloadHeadroom || secondsLeft(request) < preloadWindow ||
     standby?.following?.audio.networkState === networkLoading ||
     (standby && !standby.audio.error &&
       (standby.audio.readyState < 3 || standby.audio.networkState === networkLoading))) return;
@@ -530,6 +569,12 @@ function markOnAir(request) {
   displayStatus('On air', true);
 }
 
+function finishPlaybackFade() {
+  if (!active?.heard || active.fadeTimer === undefined) return;
+  clearPlaybackFade(active);
+  applyPlaybackVolume(active);
+}
+
 function bufferedAhead(audio, position = audio.currentTime) {
   for (let i = 0; i < audio.buffered.length; i++) {
     if (audio.buffered.start(i) <= position + 0.025 && audio.buffered.end(i) > position)
@@ -583,7 +628,7 @@ function primeStation(request) {
   check();
 }
 
-function startAudio(station, entry, { failures = 0, departingStation, deadline } = {}) {
+function startAudio(station, entry, { failures = 0, departingStation, deadline, resumeAt } = {}) {
   const { track, rotation } = entry;
   const fresh = failures > 0;
   let returningAudio;
@@ -614,15 +659,17 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline }
   const listen = (event, handler) => audio.addEventListener(event, handler, { signal: listeners.signal });
   const request = {
     audio, track, rotation, entry, failures, listeners, started, progressAt: started, tuningMuted: tuningStation,
+    resumeAt,
     deadline: deadline ?? started + tuningDeadline,
     lastPosition: 0, playRequested: false, played: false, failed: false
   };
   active = request;
   audio.playbackRate = 1;
-  if (audio === mobileAudio) audio.muted = tuningStation || entry.offset >= 0.5;
+  if (audio === mobileAudio) audio.muted = tuningStation || (resumeAt ?? entry.offset) >= 0.5;
   applyPlaybackVolume(request);
-  displayTrack(track);
-  updateMediaSession(track);
+  const label = labelAt(track, entry.offset);
+  displayTrack(label);
+  updateMediaSession(label);
   ui.retry.hidden = true;
   displayStatus(tuningStation ? 'Tuning' : 'Buffering');
 
@@ -634,13 +681,16 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline }
       const preloadIsStale = Math.abs(audio.currentTime - entry.offset) >= nearbySeekRetargetDistance;
       if (!destinationBuffered && !preloadIsStale) return;
     }
-    const current = selection(station, Date.now(), startedAt);
-    if (!sameSlot(current, entry)) {
-      startAudio(station, current, { deadline: request.deadline });
-      return;
+    let startAt = resumeAt;
+    if (startAt === undefined) {
+      const current = selection(station, Date.now(), startedAt);
+      if (!sameSlot(current, entry)) {
+        startAudio(station, current, { deadline: request.deadline });
+        return;
+      }
+      // A pending preload may already cover the requested offset when its seek settles.
+      startAt = nearbySeekPending ? entry.offset : current.offset;
     }
-    // A pending preload may already cover the requested offset when its seek settles.
-    const startAt = nearbySeekPending ? entry.offset : current.offset;
     if (Number.isFinite(audio.duration) && startAt >= audio.duration - 0.15) {
       playbackError(request);
       return;
@@ -661,7 +711,7 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline }
     const waited = now - request.preparedAt;
     const fast = tuningStation && audio.readyState === 4 && now - request.started < 400;
     const leadIn = tuningStation ? (fast ? fastTuningLeadInSeconds : tuningLeadInSeconds) : fresh ? 0.9 : 0.25;
-    if (!request.aligned && !ios) {
+    if (resumeAt === undefined && !request.aligned && !ios) {
       const current = selection(station, Date.now(), startedAt, false);
       if (sameSlot(current, entry) && current.offset - audio.currentTime >= 0.5 &&
         hasAudioAhead(audio, leadIn, current.offset)) {
@@ -696,6 +746,7 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline }
     listen(event, startWhenBuffered);
   function onPlaying() {
     if (active !== request || request.failed || !request.playRequested || audio.seeking) return;
+    request.waiting = false;
     if (!request.played) {
       request.progressAt = performance.now();
       request.lastPosition = audio.currentTime;
@@ -711,20 +762,32 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline }
   listen('playing', onPlaying);
   listen('waiting', () => {
     if (active !== request || request.failed) return;
+    request.waiting = true;
+    request.waitingPosition = audio.currentTime;
     suspendLookahead();
     if (tuningStation) request.primeAt = undefined;
     else displayStatus('Buffering');
   });
   listen('timeupdate', () => {
-    if (active === request && request.played && !request.failed) updateBroadcast();
+    if (active !== request || request.failed) return;
+    // A seek or interruption can resume audio without another playing event.
+    if ((!request.played || request.waiting) && request.playRequested &&
+      !audio.paused && !audio.seeking && audio.readyState >= 3 &&
+      audio.currentTime > (request.waitingPosition ?? request.startAt) + 0.025) onPlaying();
+    if (request.played) updateBroadcast();
   });
   listen('ended', () => {
     if (active !== request || request.failed) return;
-    if (request.heard && audio.currentTime < audio.duration - 0.5) {
+    if (!request.heard) {
+      updateBroadcast();
+      return;
+    }
+    const scheduledLength = (track.end - track.start) / 1000;
+    if (audio.currentTime < Math.max(audio.duration - 0.5, scheduledLength - 1)) {
       playbackError(request);
       return;
     }
-    updateBroadcast();
+    startFollowing(station, request);
   });
   listen('error', () => {
     if (active !== request) return;
@@ -740,7 +803,18 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline }
   }
 }
 
+function startFollowing(station, request) {
+  const following = selection(station, request.entry.endsAt, startedAt, false);
+  startAudio(station, following, { resumeAt: following.track.from });
+}
+
 function retryAudio(station, request) {
+  if (!tuningStation && request.failures === 0 && !request.audio.ended &&
+    (request.heard || request.resumeAt !== undefined)) {
+    const resumeAt = request.heard ? request.lastPosition : request.resumeAt;
+    startAudio(station, request.entry, { failures: 1, resumeAt });
+    return;
+  }
   const slot = selection(station, Date.now(), startedAt);
   startAudio(station, slot, { failures: sameSlot(slot, request.entry) ? Math.min(4, request.failures + 1) : 0 });
 }
@@ -788,9 +862,13 @@ function updateBroadcast(retry = false, departingStation) {
   if (recentStation && (now >= recentStation.expiresAt || recentStation.audio.error ||
     recentStation.audio.networkState === networkLoading)) releaseRecentStation();
   const slot = selection(station, now, startedAt);
-  const clock = formatTime(slot.position);
+  // Keep the current recording intact once listening has started. The wall clock is used when tuning in.
+  const listening = powered && active && !departingStation && (active.heard || active.resumeAt !== undefined);
+  const position = listening ? active.track.start / 1000 - active.track.from + (active.preparedAt === undefined ?
+    active.resumeAt ?? active.track.from : active.audio.currentTime) : slot.position;
+  const clock = formatTime(position);
   if (ui.position.textContent !== clock) ui.position.textContent = clock;
-  const programme = slot.rotation.label;
+  const programme = (listening ? active.rotation : slot.rotation).label;
   if (ui.program.textContent !== programme) {
     ui.program.hidden = !programme;
     ui.program.textContent = programme;
@@ -801,18 +879,27 @@ function updateBroadcast(retry = false, departingStation) {
     startAudio(station, slot, { departingStation });
   } else if (retry) {
     retryAudio(station, active);
-  } else if (!sameSlot(slot, active.entry) && (!active.failed || active.retryAt !== undefined)) {
+  } else if (!listening && !sameSlot(slot, active.entry) && (!active.failed || active.retryAt !== undefined)) {
     startAudio(station, slot);
+  } else if (active.heard && !active.failed && active.track.cues && secondsLeft(active) <= 0) {
+    // The recording itself goes on, so no ended event marks the end of this part.
+    startFollowing(station, active);
   } else {
     const monotonicNow = performance.now();
+    if (active.track.cues) {
+      const label = labelAt(active.track, listening && active.preparedAt !== undefined ?
+        active.audio.currentTime : slot.offset);
+      if (displayTrack(label)) updateMediaSession(label);
+    }
     if (active.failed) {
       if (active.retryAt !== undefined && monotonicNow >= active.retryAt) retryAudio(station, active);
     } else if (!prepareLiveTune(station, active, now) && !active.audio.ended) {
       if (!active.playRequested) active.startWhenBuffered();
       checkProgress(monotonicNow);
       if (!tuningStation && active.played && !active.failed) {
-        const { audio } = active;
-        const drift = slot.offset - audio.currentTime;
+        const { audio, entry, track } = active;
+        const expected = track.from + (now - entry.endsAt + track.end - track.start) / 1000;
+        const drift = expected - audio.currentTime;
         const rate = Math.abs(drift) < 0.20 ? 1 : 1 + Math.max(-0.04, Math.min(0.04, Math.round(drift * 6) / 100));
         if (!audio.seeking && audio.playbackRate !== rate) audio.playbackRate = rate;
         preloadNext(station, active);
@@ -837,6 +924,27 @@ function seek(direction) {
     releaseWarmStation();
     preloadInitialStation();
   }
+}
+
+function selectGame(next) {
+  if (!next || next === game) return;
+  const departingStation = currentStation();
+  game.index = index;
+  game = next;
+  ({ stations, index } = game);
+  seekDirection = 1;
+  seekHover = undefined;
+  tuningStation = powered;
+  releaseStandby();
+  releaseWarmStation();
+  releaseAlternateWarmStation();
+  displayGame();
+  displayStation();
+  updateControls();
+  saveSettings();
+  updateBroadcast(false, departingStation);
+  if (!powered) preloadInitialStation();
+  document.dispatchEvent(new Event('radiogamechange'));
 }
 
 function changeVolume(direction) {
@@ -883,12 +991,18 @@ for (const [button, direction] of [[ui.prev, -1], [ui.next, 1]]) {
   });
   button.addEventListener('click', () => seek(direction));
 }
+for (const button of gameButtons) {
+  const choice = games.find(entry => entry.id === button.dataset.game);
+  button.disabled = !choice?.stations.length;
+  button.addEventListener('click', () => selectGame(choice));
+}
 ui.quieter.addEventListener('click', () => changeVolume(-1));
 ui.louder.addEventListener('click', () => changeVolume(1));
 ui.power.addEventListener('click', togglePower);
 ui.retry.addEventListener('click', () => updateBroadcast(true));
 ui['station-logo'].addEventListener('error', () => { ui['station-logo'].hidden = true; });
 document.addEventListener('visibilitychange', () => {
+  finishPlaybackFade();
   if (document.hidden) {
     setTuningNoise(false, 60);
     releaseLoadingStationPreviews();
@@ -939,6 +1053,7 @@ window.radioDeck = {
     }
   },
   get volume() { return volume; },
+  get hasPodcasts() { return game.id === 'vi'; },
   changeVolume,
   setMediaActions
 };
@@ -961,6 +1076,7 @@ document.addEventListener('keydown', event => {
 });
 
 displayStatus('Radio off');
+displayGame();
 displayStation();
 updateControls();
 updateBroadcast();
