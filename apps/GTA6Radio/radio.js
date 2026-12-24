@@ -4,24 +4,52 @@ const library = 'https://leonidapedia.wiki/';
 const desktopAudio = window.radioDesktopAudio;
 const storageKey = desktopAudio ? 'gta6-radio-settings' : 'gta6-radio-html-settings';
 const olderAudio = 'https://audio.gtamusic.fun/stations/';
+const backupAudio = 'https://gtaradio.online/';
+// Each source remembers when its stations last failed to load.
+const createSource = name => ({ name, failures: new Map() });
+const leonidaPedia = createSource('LeonidaPedia');
+const gtaMusic = createSource('gtamusic.fun');
+const backupSource = createSource('gtaradio.online');
 const { epoch: startedAt, prepare, selection, sameSlot, labelAt } = window.RadioSchedule;
 const ui = Object.fromEntries([
   'status', 'channel', 'station', 'station-logo', 'needle', 'position', 'program', 'level', 'prev', 'next',
-  'power', 'quieter', 'louder', 'retry', 'source', 'track-marquee', 'marquee-strip', 'track-text', 'track-repeat', 'radio-deck', 'game-name'
+  'power', 'quieter', 'louder', 'retry', 'source', 'track-marquee', 'marquee-strip', 'track-text', 'track-repeat', 'radio-deck', 'game-name', 'favorite'
 ].map(id => [id, document.getElementById(id)]));
 
-function createGame(game, audioBase) {
-  const stations = game.stations.map(station => prepare(station, audioBase))
-    .filter(station => station.regular.duration > 0);
-  return { ...game, stations, index: 0 };
+function createGame(game, audioBase, source) {
+  const stations = game.stations.map(station => {
+    // The backup is another recording, so the song times do not apply to it.
+    const backup = station.backup && prepare({ ...station, tracks: [{ ...station.backup, cues: [] }],
+      source: backupSource, note: 'Backup source: song names not available' }, backupAudio);
+    return prepare({ ...station, source, backup }, audioBase);
+  }).filter(station => station.regular.duration > 0);
+  const entry = { ...game, stations, index: 0 };
+  // Favorites mix stations from every game, so each station knows where it came from.
+  for (const station of stations) {
+    station.home = entry;
+    station.key = game.id + '/' + station.id;
+  }
+  return entry;
 }
 
 const games = [
-  ...(window.olderRadioGames || []).map(game => createGame(game, olderAudio)),
+  ...(window.olderRadioGames || []).map(game => createGame(game, olderAudio, gtaMusic)),
   createGame({
-    id: 'vi', name: 'GTA 6', page: library + 'radio/', source: 'LeonidaPedia', stations: window.radioStations || []
-  }, library)
+    id: 'vi', name: 'GTA 6', page: library + 'radio/', stations: window.radioStations || []
+  }, library, leonidaPedia)
 ];
+// The star works like one more game. Its list holds the same station objects as the games above.
+const favorites = { id: 'fav', name: 'Favorites', stations: [], index: 0 };
+const favoritesKey = 'gta6-radio-favorites';
+try {
+  const known = new Map(games.flatMap(entry => entry.stations).map(station => [station.key, station]));
+  const keys = JSON.parse(localStorage.getItem(favoritesKey));
+  favorites.stations = [...new Set(keys)].map(key => known.get(key)).filter(Boolean);
+} catch {}
+games.unshift(favorites);
+// A station unstarred while listening to the favorites stays tuned until the listener moves on.
+let unstarred;
+let resumeFromEmpty = false;
 const gameButtons = [...document.querySelectorAll('[data-game]')];
 
 let saved;
@@ -35,7 +63,7 @@ const mediaSession = navigator.mediaSession;
 // Settings saved before the older games were added hold a single GTA 6 station.
 const savedStations = saved?.stations || { vi: saved?.station || defaults.station };
 for (const entry of games)
-  entry.index = Math.max(0, entry.stations.findIndex(station => station.id === savedStations[entry.id]));
+  entry.index = Math.max(0, entry.stations.findIndex(station => stationId(entry, station) === savedStations[entry.id]));
 let game = games.find(entry => entry.id === saved?.game) || games.at(-1);
 let { stations, index } = game;
 let dialTicks = [];
@@ -56,8 +84,14 @@ let seekHover;
 let noise;
 let noiseTimer;
 let noiseStopTimer;
-let noiseSource;
+let noiseSources;
+let passTimer;
+let departing;
+let fuzzUntil = 0;
 let marqueeAnimation;
+let tunedStation;
+let onBackup = false;
+let notice = '';
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const preloadWindow = 30;
 const preloadHeadroom = 6;
@@ -68,11 +102,20 @@ const seekHoverDelayMs = 150;
 const minimumPreloadHeadroom = 3;
 const networkIdle = 1;
 const networkLoading = 2;
-const startupTimeout = 7000;
-const tuningIdleTimeout = 11000;
-const tuningDeadline = 35000;
+// How long to wait for sound before asking for the stream again. A stream that is still delivering data
+// gets longer, because starting over would only throw away what a slow connection has loaded.
+const signalTimeouts = [5000, 10000, 20000, 30000];
+const slowSignalFactor = 3;
+const signalQuietTime = 1500;
+const measuredBufferWait = 500;
+const sourceRecheckMs = 10 * 60 * 1000;
+const siteCheckTimeout = 4000;
 const stallTimeout = 4500;
-const crossfadeMs = 120;
+// Changing stations: the old one breaks up into the fuzz, the dial passes others, the new one breaks through.
+const departureMs = 450;
+const arrivalMs = 600;
+const minimumFuzzMs = 250;
+const flutterMs = 45;
 const tuningLeadInSeconds = 3;
 const fastTuningLeadInSeconds = 1.6;
 const handoffBufferWaitLimit = 2000;
@@ -110,10 +153,59 @@ function currentStation() {
   return stations[index];
 }
 
+function sourceFailing(station) {
+  const { failures } = station.source;
+  for (const [failed, at] of failures) if (Date.now() - at > sourceRecheckMs) failures.delete(failed);
+  // One failed station can be a missing file. Two mean the whole source is in trouble.
+  return failures.has(station) || failures.size > 1;
+}
+
+// The current station as it is being played: its own recordings, or the backup while the source is down.
+function playingStation() {
+  const station = currentStation();
+  if (station !== tunedStation) {
+    tunedStation = station;
+    notice = '';
+    onBackup = Boolean(station?.backup) && sourceFailing(station) && !sourceFailing(station.backup);
+  }
+  return onBackup ? station.backup : station;
+}
+
+function stationId(entry, station) {
+  return entry === favorites ? station?.key : station?.id;
+}
+
+function isFavorite(station) {
+  return station !== unstarred && favorites.stations.includes(station);
+}
+
+function saveFavorites() {
+  try {
+    localStorage.setItem(favoritesKey, JSON.stringify(favorites.stations.filter(isFavorite).map(station => station.key)));
+  } catch {}
+}
+
+function removeFavorite(station) {
+  const position = favorites.stations.indexOf(station);
+  favorites.stations.splice(position, 1);
+  if (position < favorites.index) favorites.index--;
+  if (favorites.index >= favorites.stations.length) favorites.index = 0;
+}
+
+function toggleFavorite() {
+  const station = currentStation();
+  if (!station) return;
+  if (game === favorites) unstarred = unstarred ? undefined : station;
+  else if (isFavorite(station)) removeFavorite(station);
+  else favorites.stations.push(station);
+  saveFavorites();
+  displayFavorite();
+}
+
 function saveSettings() {
   try {
     game.index = index;
-    const tuned = Object.fromEntries(games.map(entry => [entry.id, entry.stations[entry.index]?.id]));
+    const tuned = Object.fromEntries(games.map(entry => [entry.id, stationId(entry, entry.stations[entry.index])]));
     localStorage.setItem(storageKey, JSON.stringify({ game: game.id, stations: tuned, volume }));
   } catch {}
 }
@@ -126,27 +218,62 @@ function formatTime(position) {
   return (hours ? hours + ':' : '') + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60);
 }
 
+// The sound of an FM receiver between stations. With no station the hiss is loud and dull. A weak station
+// makes it quieter and thinner, with crackle where the two meet.
+function createNoiseBuffers(context) {
+  const { sampleRate } = context;
+  const length = sampleRate * 4;
+  const buffers = Object.fromEntries(['open', 'weak', 'crackle']
+    .map(name => [name, context.createBuffer(1, length, sampleRate)]));
+  const open = buffers.open.getChannelData(0);
+  const weak = buffers.weak.getChannelData(0);
+  const crackle = buffers.crackle.getChannelData(0);
+  // FM receivers in the US cut the treble from 2122 Hz (75 microseconds). That is what makes the hiss dull.
+  const smoothing = 1 - Math.exp(-2 * Math.PI * 2122 / sampleRate);
+  const clickDecay = Math.exp(-1 / (sampleRate * 0.0004));
+  let low = 0;
+  let click = 0;
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    low += smoothing * (white - low);
+    open[i] = low;
+    weak[i] = (white - low) * 0.3;
+    click *= clickDecay;
+    if (Math.random() < 70 / sampleRate) click = (Math.random() * 2 - 1) * 0.9;
+    crackle[i] = click;
+  }
+  return buffers;
+}
+
 function enableTuningNoise() {
   try {
     if (!noise && window.AudioContext) {
       const context = new window.AudioContext();
-      const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
-      const samples = buffer.getChannelData(0);
-      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-      const filter = context.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 1750;
-      filter.Q.value = 0.7;
       const gain = context.createGain();
       gain.gain.value = 0;
-      filter.connect(gain);
+      const speaker = context.createBiquadFilter();
+      speaker.type = 'lowpass';
+      speaker.frequency.value = 9000;
+      speaker.connect(gain);
       gain.connect(context.destination);
-      noise = { context, buffer, filter, gain };
+      const hiss = context.createGain();
+      hiss.connect(speaker);
+      const layers = {};
+      for (const name of ['open', 'weak', 'crackle', 'passes']) {
+        layers[name] = context.createGain();
+        layers[name].gain.value = 0;
+        layers[name].connect(name === 'passes' ? speaker : hiss);
+      }
+      noise = { context, buffers: createNoiseBuffers(context), layers, hiss: hiss.gain, gain };
     }
     noise?.context.resume().catch(() => {});
   } catch {
     // Playback still works when the audio device cannot create a second output stream.
   }
+}
+
+function noiseReady() {
+  return !document.hidden && volume > 0 && noise?.context.state === 'running';
 }
 
 function holdNoiseGain(gain, now) {
@@ -160,11 +287,105 @@ function holdNoiseGain(gain, now) {
 }
 
 function setNoiseLevel() {
-  if (!noise || !noiseSource || noiseStopTimer !== undefined) return;
+  if (!noise || !noiseSources || noiseStopTimer !== undefined) return;
   const gain = noise.gain.gain;
   const now = noise.context.currentTime;
   holdNoiseGain(gain, now);
-  gain.setTargetAtTime(volume / 100 * 0.20, now, 0.02);
+  gain.setTargetAtTime(volume / 100 * 0.45, now, 0.02);
+}
+
+// Each row is [part of the time, open hiss, weak-station hiss, crackle, passing stations].
+const noiseShapes = {
+  leaving: [[0.25, 0.05, 0.35, 0.3, 0], [0.55, 0.45, 0.7, 1, 0.5], [1, 1, 0.2, 0.2, 1]],
+  between: [[1, 1, 0.2, 0.2, 1]],
+  arriving: [[0.35, 0.55, 0.7, 1, 0.3], [0.7, 0.08, 0.4, 0.4, 0], [1, 0, 0, 0, 0]]
+};
+
+function shapeNoise(shape, durationMs) {
+  const now = noise.context.currentTime;
+  Object.values(noise.layers).forEach(({ gain }, layer) => {
+    holdNoiseGain(gain, now);
+    for (const [part, ...levels] of noiseShapes[shape])
+      gain.linearRampToValueAtTime(levels[layer], now + part * durationMs / 1000);
+  });
+}
+
+// A made-up station sliding past the dial: a muffled voice or a bit of music, sometimes with the falling
+// and rising whistle of two carriers meeting.
+function passStation() {
+  const { context, layers, hiss } = noise;
+  const now = context.currentTime;
+  const length = 0.45 + Math.random() * 0.4;
+  const middle = now + length / 2;
+  const end = now + length;
+  const random = (from, to) => from + Math.random() * (to - from);
+  const swell = context.createGain();
+  swell.gain.setValueAtTime(0, now);
+  swell.gain.linearRampToValueAtTime(1, middle);
+  swell.gain.linearRampToValueAtTime(0, end);
+  swell.connect(layers.passes);
+  // An FM receiver quiets its own hiss as soon as it catches a station.
+  holdNoiseGain(hiss, now);
+  hiss.linearRampToValueAtTime(0.3, middle);
+  hiss.linearRampToValueAtTime(1, end);
+  const play = (type, frequency) => {
+    const tone = context.createOscillator();
+    tone.type = type;
+    tone.frequency.value = frequency;
+    tone.start(now);
+    tone.stop(end);
+    return tone;
+  };
+
+  const isMusic = Math.random() < 0.5;
+  const pitch = isMusic ? random(180, 330) : random(100, 200);
+  const tones = (isMusic ? [1, 1.26, 1.5] : [1]).map(ratio => play('sawtooth', pitch * ratio));
+  const beats = context.createGain();
+  beats.gain.value = 0;
+  const formants = [[300, 800, 3], [1000, 2300, 5]].map(([low, high, sharpness]) => {
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = random(low, high);
+    filter.Q.value = isMusic ? 0.7 : sharpness;
+    filter.connect(beats);
+    for (const tone of tones) tone.connect(filter);
+    return { filter, low, high };
+  });
+  for (let at = now; at < end;) {
+    const step = isMusic ? 0.14 : random(0.07, 0.17);
+    beats.gain.setTargetAtTime(random(0.5, 1), at, 0.012);
+    beats.gain.setTargetAtTime(0.1, at + step * 0.6, 0.02);
+    if (!isMusic) {
+      tones[0].frequency.setTargetAtTime(pitch * random(0.85, 1.25), at, 0.04);
+      for (const { filter, low, high } of formants) filter.frequency.setTargetAtTime(random(low, high), at, 0.03);
+    }
+    at += step;
+  }
+  const level = context.createGain();
+  level.gain.value = isMusic ? 0.6 : 2.2;
+  beats.connect(level);
+  level.connect(swell);
+
+  if (Math.random() < 0.4) {
+    const top = random(1800, 3000);
+    const whistle = play('sine', top);
+    whistle.frequency.setValueAtTime(top, now);
+    whistle.frequency.linearRampToValueAtTime(80, middle);
+    whistle.frequency.linearRampToValueAtTime(top * random(0.6, 1), end);
+    const whistleLevel = context.createGain();
+    whistleLevel.gain.value = 0.1;
+    whistle.connect(whistleLevel);
+    whistleLevel.connect(swell);
+  }
+  tones[0].addEventListener('ended', () => swell.disconnect());
+}
+
+function schedulePass(delay) {
+  clearTimeout(passTimer);
+  passTimer = setTimeout(() => {
+    passStation();
+    schedulePass(700 + Math.random() * 900);
+  }, delay);
 }
 
 function clearPlaybackFade(request) {
@@ -173,11 +394,35 @@ function clearPlaybackFade(request) {
   request.fadeStartedAt = undefined;
 }
 
+// How loud a station is for a signal strength from 0 to 1. In between, it flutters like a weak station.
+function signalLevel(fade, strength) {
+  const now = performance.now();
+  if (fade.flutter === undefined || now - fade.flutterAt >= flutterMs) {
+    fade.flutter = Math.random() * 0.7;
+    fade.flutterAt = now;
+  }
+  const clear = Math.max(0, Math.min(1, (strength - 0.15) / 0.7));
+  return clear * clear * (3 - 2 * clear) * (1 - 4 * clear * (1 - clear) * fade.flutter);
+}
+
+function setAudioLevel(audio, level) {
+  audio.volume = volume / 100 * level;
+  // iPhones ignore the volume set here, so there the station cuts in and out instead.
+  if (audio === mobileAudio) audio.muted = level < 0.35;
+}
+
 function applyPlaybackVolume(request) {
-  const level = request.tuningMuted ? 0 : request.fadeStartedAt === undefined ? 1 :
-    Math.min(1, (performance.now() - request.fadeStartedAt) / crossfadeMs);
-  request.audio.volume = volume / 100 * level;
-  if (level === 1 && request.fadeTimer !== undefined) clearPlaybackFade(request);
+  if (request.fadeStartedAt !== undefined && !request.tuningMuted) {
+    const strength = (performance.now() - request.fadeStartedAt) / arrivalMs;
+    if (strength < 1) {
+      setAudioLevel(request.audio, signalLevel(request, strength));
+      return;
+    }
+    clearPlaybackFade(request);
+    setAudioLevel(request.audio, 1);
+    return;
+  }
+  request.audio.volume = request.tuningMuted ? 0 : volume / 100;
 }
 
 function holdPlaybackForNoise() {
@@ -188,8 +433,10 @@ function holdPlaybackForNoise() {
 }
 
 function fadeInPlayback(request) {
+  // iPhones can report the start of playback twice.
+  if (request.fadeTimer !== undefined) return;
   clearPlaybackFade(request);
-  if (!document.hidden && noiseSource && noiseStopTimer === undefined && noise.context.state === 'running' && volume > 0) {
+  if (noiseReady() && noiseSources && noiseStopTimer === undefined) {
     request.fadeStartedAt = performance.now();
     request.fadeTimer = setInterval(() => applyPlaybackVolume(request), 12);
   }
@@ -197,40 +444,98 @@ function fadeInPlayback(request) {
   applyPlaybackVolume(request);
 }
 
-function setTuningNoise(wanted, fadeMs) {
+// The old station plays on while it fades. The next one is already loading, except on iPhones, which have
+// a single player for both.
+function startDeparture(request, station) {
+  finishDeparture();
+  const { audio } = request;
+  const startedAt = performance.now();
+  const departure = { request, station, audio, level: audio === mobileAudio ? 1 : Math.min(1, audio.volume * 100 / volume) };
+  departing = departure;
+  departure.timer = setInterval(() => {
+    const strength = 1 - (performance.now() - startedAt) / departureMs;
+    if (strength <= 0) finishDeparture();
+    else setAudioLevel(audio, departure.level * signalLevel(departure, strength));
+  }, 12);
+  fuzzUntil = startedAt + departureMs + minimumFuzzMs;
+  startNoise();
+  shapeNoise('leaving', departureMs);
+  schedulePass(departureMs * 0.7);
+}
+
+function finishDeparture() {
+  if (!departing) return;
+  const { request, station, audio, timer, loadNext } = departing;
+  departing = undefined;
+  clearInterval(timer);
+  if (audio === mobileAudio) {
+    audio.muted = true;
+    loadNext?.();
+  } else {
+    audio.volume = 0;
+    retireAudio(request, station);
+  }
+}
+
+function startNoise() {
+  clearTimeout(noiseTimer);
+  clearTimeout(noiseStopTimer);
+  noiseTimer = noiseStopTimer = undefined;
+  if (!noiseSources) {
+    noiseSources = Object.entries(noise.buffers).map(([name, buffer]) => {
+      const source = noise.context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(noise.layers[name]);
+      source.start(0, Math.random() * buffer.duration);
+      return source;
+    });
+  }
+  holdPlaybackForNoise();
+  setNoiseLevel();
+}
+
+function setTuningNoise(wanted, live = false) {
   wanted = wanted && !document.hidden;
   if (!noise) return;
   if (wanted) {
-    clearTimeout(noiseStopTimer);
-    noiseStopTimer = undefined;
-    if (noiseSource) {
+    if (noiseSources && noiseStopTimer === undefined) {
       holdPlaybackForNoise();
       setNoiseLevel();
     } else if (noiseTimer === undefined) {
-      noiseTimer = setTimeout(() => {
-        noiseTimer = undefined;
-        noiseSource = noise.context.createBufferSource();
-        noiseSource.buffer = noise.buffer;
-        noiseSource.loop = true;
-        noiseSource.connect(noise.filter);
-        holdPlaybackForNoise();
-        noiseSource.start();
-        setNoiseLevel();
-      }, 150);
+      const begin = () => {
+        startNoise();
+        shapeNoise('between', 120);
+        schedulePass(500);
+      };
+      if (noiseSources) begin();
+      else noiseTimer = setTimeout(begin, 150);
     }
   } else {
     clearTimeout(noiseTimer);
     noiseTimer = undefined;
-    if (noiseSource && noiseStopTimer === undefined) {
-      const gain = noise.gain.gain;
-      const now = noise.context.currentTime;
-      holdNoiseGain(gain, now);
-      gain.linearRampToValueAtTime(0, now + fadeMs / 1000);
+    if (noiseSources && noiseStopTimer === undefined) {
+      clearTimeout(passTimer);
+      const fadeMs = live ? arrivalMs : 60;
+      if (live) {
+        shapeNoise('arriving', fadeMs);
+      } else {
+        const gain = noise.gain.gain;
+        const now = noise.context.currentTime;
+        holdNoiseGain(gain, now);
+        gain.linearRampToValueAtTime(0, now + fadeMs / 1000);
+      }
       noiseStopTimer = setTimeout(() => {
         noiseStopTimer = undefined;
-        noiseSource.stop();
-        noiseSource.disconnect();
-        noiseSource = undefined;
+        for (const source of noiseSources) {
+          source.stop();
+          source.disconnect();
+        }
+        noiseSources = undefined;
+        for (const { gain } of Object.values(noise.layers)) {
+          gain.cancelScheduledValues(0);
+          gain.value = 0;
+        }
       }, fadeMs + 25);
     }
   }
@@ -239,8 +544,10 @@ function setTuningNoise(wanted, fadeMs) {
 function displayStatus(message, live = false) {
   ui.status.textContent = message;
   ui.status.parentElement.dataset.live = String(live);
-  setTuningNoise(powered && tuningStation && (message === 'Tuning' || message === 'Buffering'),
-    live ? crossfadeMs : 60);
+  // The fuzz also covers the switch to a backup source. It stops when there is nothing left to switch to.
+  const switching = notice && onBackup && !sourceFailing(playingStation());
+  setTuningNoise(powered && tuningStation &&
+    (message === 'Tuning' || message === 'Retuning' || message === 'Buffering' || switching && !live), live);
 }
 
 function updateControls() {
@@ -261,27 +568,54 @@ function displayGame() {
     return tick;
   });
   ui.needle.before(...dialTicks);
-  ui['game-name'].textContent = game.name;
   ui['radio-deck'].setAttribute('aria-label', game.name + ' Radio');
-  ui.source.textContent = 'Station audio from ' + (game.source || 'gtamusic.fun') + ' \u2197';
   document.title = game.name + ' Radio';
   for (const button of gameButtons)
     button.setAttribute('aria-pressed', String(button.dataset.game === game.id));
 }
 
+function displayFavorite() {
+  const starred = isFavorite(currentStation());
+  ui.favorite.setAttribute('aria-pressed', String(starred));
+  ui.favorite.title = starred ? 'Remove from favorites' : 'Add to favorites';
+}
+
+function displayEmpty() {
+  const empty = game === favorites;
+  displayStatus(empty ? 'Favorites' : 'No stations found');
+  ui['game-name'].textContent = game.name;
+  ui.station.textContent = empty ? 'No favorites yet' : game.name + ' Radio';
+  displayTrack(empty ? 'Tap the star on any station' : '');
+  ui.channel.textContent = '\u2013 / \u2013';
+  ui.position.textContent = '--:--';
+  ui.program.hidden = true;
+  ui.program.textContent = '';
+  ui['station-logo'].hidden = true;
+}
+
+function displaySource() {
+  const { source, slug } = playingStation();
+  ui.source.textContent = 'Station audio from ' + source.name + ' \u2197';
+  ui.source.href = onBackup ? backupAudio : tunedStation.home.page + slug;
+}
+
 function displayStation() {
   const station = currentStation();
+  ui.favorite.hidden = ui.needle.hidden = ui.source.hidden = !station;
   if (!station) {
-    displayStatus('No stations found');
+    displayEmpty();
     return;
   }
+  const { home } = station;
+  ui['game-name'].textContent = (game === favorites ? '\u2605 ' : '') + home.name;
+  displayFavorite();
   ui.station.textContent = station.name;
   ui.channel.textContent = pad(index + 1) + ' / ' + pad(stations.length);
   ui.needle.style.left = dialTicks[index].style.left;
-  ui.source.href = game.page + station.slug;
+  displaySource();
   const logo = ui['station-logo'];
   const logoSource = station.logo ? new URL(station.logo, library).href :
-    window.olderRadioLogos?.[game.id + '/' + station.id];
+    window.olderRadioLogos?.[station.key];
   logo.hidden = !logoSource;
   if (logoSource) logo.src = logoSource;
   else logo.removeAttribute('src');
@@ -320,6 +654,16 @@ function displayTrack(label = '') {
   return true;
 }
 
+function displayLabel(label) {
+  return displayTrack(notice || label || playingStation()?.note);
+}
+
+function displayNotice(message) {
+  notice = message;
+  displayTrack(message);
+  displayStatus('Signal lost');
+}
+
 function updateMediaSession(label) {
   if (!mediaSession) return;
   if (label !== undefined && window.MediaMetadata) {
@@ -344,6 +688,13 @@ function releaseAudio(station) {
   clearPlaybackFade(request);
   clearInterval(request.primeTimer);
   request.listeners.abort();
+  const { audio } = request;
+  if (station && request.heard && !request.failed && !audio.paused && !audio.ended && noiseReady())
+    startDeparture(request, station);
+  else retireAudio(request, station);
+}
+
+function retireAudio(request, station) {
   const { audio } = request;
   if (audio === mobileAudio && powered) return;
   if (station && request.heard && !request.failed && !audio.error && !audio.ended &&
@@ -547,24 +898,76 @@ function preloadNearby(request) {
   preloadStationMetadata(station, entry);
 }
 
-function playbackError(request, retryable = true) {
+function playbackError(request, { retryable = true, timedOut = false } = {}) {
   if (active !== request || request.failed) return;
   request.failed = true;
-  const delay = request.failures === 0 ? 350 : Math.min(15000, 4000 * request.failures);
-  if (retryable) request.retryAt = performance.now() + delay;
+  const delay = timedOut || request.failures === 0 ? 350 : Math.min(15000, 4000 * request.failures);
+  const sourceSuspect = !request.heard && (request.failures > 0 || playingStation().source.failures.size > 0);
+  if (retryable && sourceSuspect) checkSource(request, delay);
+  else if (retryable) request.retryAt = performance.now() + delay;
   clearPlaybackFade(request);
   clearInterval(request.primeTimer);
   request.audio.pause();
   suspendLookahead();
   ui.retry.hidden = retryable && request.failures === 0;
-  displayStatus(ui.retry.hidden ? 'Buffering' : 'Signal lost');
+  if (timedOut && !notice) displayStatus(tuningStation ? 'Retuning' : 'Buffering');
+  else displayStatus(ui.retry.hidden ? 'Buffering' : 'Signal lost');
+}
+
+// Tells a source that is down apart from a connection that is down.
+async function siteReachable() {
+  if (navigator.onLine === false) return false;
+  if (!location.protocol.startsWith('http')) return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), siteCheckTimeout);
+  try {
+    await fetch('defaults.js?check=' + Date.now(), { method: 'HEAD', cache: 'no-store', signal: controller.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Runs when a station keeps failing. Until it decides, the request has no retry time and waits.
+async function checkSource(request, delay) {
+  const station = playingStation();
+  const reachable = await siteReachable();
+  if (active !== request) return;
+  const retryLater = () => { request.retryAt = performance.now() + delay; };
+  if (!reachable) {
+    displayNotice('No internet connection. Still trying.');
+    retryLater();
+    return;
+  }
+  station.source.failures.set(station, Date.now());
+  const other = onBackup ? tunedStation : tunedStation.backup;
+  if (!other) {
+    displayNotice(station.source.name + ' is not responding. Still trying.');
+    retryLater();
+    return;
+  }
+  const bothFailing = sourceFailing(other);
+  displayNotice(bothFailing ? station.source.name + ' and ' + other.source.name + ' are not responding. Still trying.' :
+    station.source.name + ' is not responding. Trying ' + other.source.name + '.');
+  setTimeout(() => {
+    if (active !== request) return;
+    onBackup = !onBackup;
+    displaySource();
+    const failures = bothFailing ? Math.min(4, request.failures + 1) : 1;
+    startAudio(other, selection(other, Date.now(), startedAt), { failures });
+  }, bothFailing ? Math.max(delay, 4000) : 0);
 }
 
 function markOnAir(request) {
   request.heard = true;
   request.failures = 0;
+  playingStation().source.failures.clear();
+  notice = '';
+  displayLabel(labelAt(request.track, request.audio.currentTime));
   fadeInPlayback(request);
-  if (request.audio === mobileAudio) mobileAudio.muted = false;
+  if (request.audio === mobileAudio && request.fadeTimer === undefined) mobileAudio.muted = false;
   tuningStation = false;
   displayStatus('On air', true);
 }
@@ -572,6 +975,7 @@ function markOnAir(request) {
 function finishPlaybackFade() {
   if (!active?.heard || active.fadeTimer === undefined) return;
   clearPlaybackFade(active);
+  if (active.audio === mobileAudio) mobileAudio.muted = false;
   applyPlaybackVolume(active);
 }
 
@@ -588,6 +992,12 @@ function hasAudioAhead(audio, seconds, position = audio.currentTime) {
   return remaining > 0 && bufferedAhead(audio, position) >= Math.max(0, Math.min(seconds, remaining) - 0.04);
 }
 
+// In a long recording the browser can report only about two seconds buffered ahead, however much it holds.
+// Its own "enough data" state settles it when the measured amount falls short.
+function hasEnoughAudio(audio, seconds) {
+  return audio.readyState === 4 || hasAudioAhead(audio, seconds);
+}
+
 function primeStation(request) {
   if (request.primeTimer !== undefined) return;
   const { audio } = request;
@@ -599,9 +1009,9 @@ function primeStation(request) {
       updateBroadcast();
       return;
     }
-    if (prepareLiveTune(currentStation(), request, broadcastTime)) return;
+    prepareLiveTune(playingStation(), request, broadcastTime);
     if (audio.paused || audio.ended || audio.seeking || audio.readyState < 3 ||
-      !hasAudioAhead(audio, request.primeHeadroom)) {
+      !hasEnoughAudio(audio, request.primeHeadroom)) {
       request.primeAt = undefined;
       return;
     }
@@ -618,6 +1028,7 @@ function primeStation(request) {
     if (request.boundaryTrack && request.entry.endsAt - broadcastTime <= boundaryHoldMs &&
       (standby?.track !== request.boundaryTrack ||
       standby.audio.readyState < 3 || !hasAudioAhead(standby.audio, tuningLeadInSeconds))) return;
+    if (now < fuzzUntil) return;
 
     clearInterval(request.primeTimer);
     request.primeTimer = undefined;
@@ -628,10 +1039,12 @@ function primeStation(request) {
   check();
 }
 
-function startAudio(station, entry, { failures = 0, departingStation, deadline, resumeAt } = {}) {
+function startAudio(station, entry, { failures = 0, departingStation, resumeAt, started = performance.now() } = {}) {
   const { track, rotation } = entry;
   const fresh = failures > 0;
   let returningAudio;
+  // Back to the station that is still fading out: free its player so it can be used again.
+  if (!ios && departing?.station === currentStation()) finishDeparture();
   if (!ios && !fresh && tuningStation && recentStation?.station === station) {
     if (canReuseRecentStation(station, entry)) {
       returningAudio = recentStation.audio;
@@ -654,24 +1067,23 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline, 
   }
   if (next && !nearby && !returningAudio) standby = standby.following;
   else if (standby?.track === track) releaseStandby();
-  const started = performance.now();
   const listeners = new AbortController();
   const listen = (event, handler) => audio.addEventListener(event, handler, { signal: listeners.signal });
   const request = {
     audio, track, rotation, entry, failures, listeners, started, progressAt: started, tuningMuted: tuningStation,
     resumeAt,
-    deadline: deadline ?? started + tuningDeadline,
     lastPosition: 0, playRequested: false, played: false, failed: false
   };
   active = request;
   audio.playbackRate = 1;
-  if (audio === mobileAudio) audio.muted = tuningStation || (resumeAt ?? entry.offset) >= 0.5;
-  applyPlaybackVolume(request);
+  const waitForDeparture = departing?.audio === audio;
+  if (audio === mobileAudio && !waitForDeparture) audio.muted = tuningStation || (resumeAt ?? entry.offset) >= 0.5;
+  if (!waitForDeparture) applyPlaybackVolume(request);
   const label = labelAt(track, entry.offset);
-  displayTrack(label);
+  displayLabel(label);
   updateMediaSession(label);
   ui.retry.hidden = true;
-  displayStatus(tuningStation ? 'Tuning' : 'Buffering');
+  displayStatus(notice ? 'Signal lost' : !tuningStation ? 'Buffering' : fresh ? 'Retuning' : 'Tuning');
 
   function preparePlayback() {
     if (active !== request || request.failed || request.preparedAt !== undefined) return;
@@ -685,7 +1097,7 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline, 
     if (startAt === undefined) {
       const current = selection(station, Date.now(), startedAt);
       if (!sameSlot(current, entry)) {
-        startAudio(station, current, { deadline: request.deadline });
+        startAudio(station, current, { failures, started });
         return;
       }
       // A pending preload may already cover the requested offset when its seek settles.
@@ -705,12 +1117,14 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline, 
   function startWhenBuffered() {
     if (active !== request || request.failed || request.playRequested ||
       request.preparedAt === undefined || audio.seeking || audio.readyState < 3 ||
-      Math.abs(audio.currentTime - request.startAt) > 0.25) return;
+      audio.currentTime < request.startAt - 0.25 ||
+      // The iOS element is already running, so it moves on from the start point while it buffers.
+      (audio.paused && audio.currentTime > request.startAt + 0.25)) return;
 
     const now = performance.now();
     const waited = now - request.preparedAt;
     const fast = tuningStation && audio.readyState === 4 && now - request.started < 400;
-    const leadIn = tuningStation ? (fast ? fastTuningLeadInSeconds : tuningLeadInSeconds) : fresh ? 0.9 : 0.25;
+    const leadIn = fresh ? 0.9 : !tuningStation ? 0.25 : fast ? fastTuningLeadInSeconds : tuningLeadInSeconds;
     if (resumeAt === undefined && !request.aligned && !ios) {
       const current = selection(station, Date.now(), startedAt, false);
       if (sameSlot(current, entry) && current.offset - audio.currentTime >= 0.5 &&
@@ -722,18 +1136,19 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline, 
         return;
       }
     }
-    if (!hasAudioAhead(audio, leadIn) &&
+    if (!hasAudioAhead(audio, leadIn) && !(audio.readyState === 4 && waited >= measuredBufferWait) &&
       (tuningStation || waited < handoffBufferWaitLimit)) return;
-    request.primeHeadroom = fast ? 1.2 : 2.4;
+    request.primeHeadroom = fast || fresh ? 1.2 : 2.4;
     request.playRequested = true;
     if (audio !== mobileAudio || audio.paused) {
-      audio.play().catch(error => playbackError(request, error.name !== 'NotAllowedError'));
+      audio.play().catch(error => playbackError(request, { retryable: error.name !== 'NotAllowedError' }));
     } else {
       onPlaying();
     }
   }
 
   request.startWhenBuffered = startWhenBuffered;
+  listen('progress', () => { request.dataAt = performance.now(); });
   listen('loadedmetadata', preparePlayback);
   listen('seeked', preparePlayback);
   for (const event of ['progress', 'loadedmetadata', 'seeked']) {
@@ -798,8 +1213,13 @@ function startAudio(station, entry, { failures = 0, departingStation, deadline, 
   if (returningAudio || next || nearby) {
     if (audio.readyState >= 1) preparePlayback();
   } else {
-    loadAudio(audio, track, fresh);
-    if (audio === mobileAudio) audio.play().catch(() => {});
+    const load = () => {
+      if (active !== request) return;
+      loadAudio(audio, track, fresh);
+      if (audio === mobileAudio) audio.play().catch(() => {});
+    };
+    if (waitForDeparture) departing.loadNext = load;
+    else load();
   }
 }
 
@@ -820,28 +1240,28 @@ function retryAudio(station, request) {
 }
 
 function checkProgress(now) {
-  if ((tuningStation || !active.played) && now >= active.deadline) {
-    playbackError(active);
+  if (!active.heard) {
+    // With a backup to turn to, the main source gets one short retry.
+    const attempt = !onBackup && tunedStation.backup && active.failures === 1 ? 0 : active.failures;
+    const limit = signalTimeouts[Math.min(attempt, signalTimeouts.length - 1)];
+    const waited = now - active.started;
+    const quiet = now - (active.dataAt ?? active.started) >= signalQuietTime;
+    if (waited >= limit && (quiet || waited >= limit * slowSignalFactor)) playbackError(active, { timedOut: true });
     return;
   }
   const position = active.audio.currentTime;
-  if (active.played && Math.abs(position - active.lastPosition) > 0.02) {
+  if (Math.abs(position - active.lastPosition) > 0.02) {
     active.lastPosition = position;
     active.progressAt = now;
   }
-  const limit = active.played ? stallTimeout : tuningStation ? tuningIdleTimeout : startupTimeout;
-  if (now - active.progressAt > limit)
-    playbackError(active);
+  if (now - active.progressAt > stallTimeout)
+    playbackError(active, { timedOut: true });
 }
 
 function prepareLiveTune(station, request, now) {
-  if (!tuningStation || request.heard) return false;
+  if (!tuningStation || request.heard) return;
   const remaining = request.entry.endsAt - now;
   const monotonicNow = performance.now();
-  if (monotonicNow >= request.deadline) {
-    playbackError(request);
-    return true;
-  }
   if (!ios && request.failures === 0 && !request.boundaryTrack && remaining <= boundaryPreloadLeadMs &&
     monotonicNow - request.started >= boundaryPreloadDelayMs) {
     const { track } = selection(station, request.entry.endsAt, startedAt, false);
@@ -851,11 +1271,10 @@ function prepareLiveTune(station, request, now) {
       standby = preloadRecording(track);
     }
   }
-  return false;
 }
 
 function updateBroadcast(retry = false, departingStation) {
-  const station = currentStation();
+  const station = playingStation();
   if (!station) return;
   const now = Date.now();
   if (warmStation?.expiresAt <= now) releaseWarmStation();
@@ -889,11 +1308,12 @@ function updateBroadcast(retry = false, departingStation) {
     if (active.track.cues) {
       const label = labelAt(active.track, listening && active.preparedAt !== undefined ?
         active.audio.currentTime : slot.offset);
-      if (displayTrack(label)) updateMediaSession(label);
+      if (displayLabel(label)) updateMediaSession(label);
     }
     if (active.failed) {
       if (active.retryAt !== undefined && monotonicNow >= active.retryAt) retryAudio(station, active);
-    } else if (!prepareLiveTune(station, active, now) && !active.audio.ended) {
+    } else if (!active.audio.ended) {
+      prepareLiveTune(station, active, now);
       if (!active.playRequested) active.startWhenBuffered();
       checkProgress(monotonicNow);
       if (!tuningStation && active.played && !active.failed) {
@@ -909,17 +1329,36 @@ function updateBroadcast(retry = false, departingStation) {
   }
 }
 
+function tuneAway(departingStation) {
+  if (powered) enableTuningNoise();
+  const alreadySeeking = noiseSources && !active?.heard;
+  updateBroadcast(false, departingStation);
+  // Another press while still in the fuzz moves the dial past one more station.
+  if (alreadySeeking && noiseSources && noiseStopTimer === undefined) {
+    fuzzUntil = Math.max(fuzzUntil, performance.now() + minimumFuzzMs);
+    if (!departing) schedulePass(0);
+  }
+}
+
 function seek(direction) {
   if (stations.length < 2) return;
   const departingStation = currentStation();
   index = (index + direction + stations.length) % stations.length;
+  if (unstarred) {
+    const station = currentStation();
+    removeFavorite(unstarred);
+    unstarred = undefined;
+    index = stations.indexOf(station);
+    displayGame();
+    updateControls();
+  }
   seekDirection = direction;
   seekHover = undefined;
   tuningStation = powered;
   releaseStandby();
   displayStation();
   saveSettings();
-  updateBroadcast(false, departingStation);
+  tuneAway(departingStation);
   if (!powered) {
     releaseWarmStation();
     preloadInitialStation();
@@ -929,20 +1368,44 @@ function seek(direction) {
 function selectGame(next) {
   if (!next || next === game) return;
   const departingStation = currentStation();
+  // An empty favorites list has nothing to play. The sound comes back with the next game.
+  if (powered && !next.stations.length) {
+    togglePower();
+    resumeFromEmpty = true;
+  }
   game.index = index;
+  if (unstarred) {
+    removeFavorite(unstarred);
+    unstarred = undefined;
+  }
+  // A station that is also in the next list plays on without retuning.
+  const shared = next.stations.indexOf(departingStation);
+  if (shared >= 0) next.index = shared;
   game = next;
   ({ stations, index } = game);
   seekDirection = 1;
   seekHover = undefined;
-  tuningStation = powered;
-  releaseStandby();
+  if (shared < 0) {
+    tuningStation = powered;
+    releaseStandby();
+  }
   releaseWarmStation();
   releaseAlternateWarmStation();
+  if (!powered) {
+    displayStatus('Radio off');
+    displayTrack();
+  }
   displayGame();
   displayStation();
   updateControls();
   saveSettings();
-  updateBroadcast(false, departingStation);
+  if (resumeFromEmpty && stations.length) {
+    resumeFromEmpty = false;
+    togglePower();
+  } else {
+    if (shared < 0) tuneAway(departingStation);
+    else updateBroadcast();
+  }
   if (!powered) preloadInitialStation();
   document.dispatchEvent(new Event('radiogamechange'));
 }
@@ -964,12 +1427,16 @@ function togglePower() {
     try { navigator.audioSession.type = powered ? 'playback' : 'auto'; } catch {}
   }
   if (powered) {
+    // Pick the source again on every power-on.
+    tunedStation = undefined;
+    displaySource();
     enableTuningNoise();
     updateBroadcast();
   }
   else {
     seekHover = undefined;
     releaseAudio();
+    finishDeparture();
     releaseStandby();
     releaseWarmStation();
     releaseAlternateWarmStation();
@@ -993,17 +1460,20 @@ for (const [button, direction] of [[ui.prev, -1], [ui.next, 1]]) {
 }
 for (const button of gameButtons) {
   const choice = games.find(entry => entry.id === button.dataset.game);
-  button.disabled = !choice?.stations.length;
+  button.disabled = choice !== favorites && !choice?.stations.length;
   button.addEventListener('click', () => selectGame(choice));
 }
 ui.quieter.addEventListener('click', () => changeVolume(-1));
 ui.louder.addEventListener('click', () => changeVolume(1));
 ui.power.addEventListener('click', togglePower);
+ui.favorite.addEventListener('click', toggleFavorite);
 ui.retry.addEventListener('click', () => updateBroadcast(true));
+window.addEventListener('online', () => { if (powered && active?.failed) updateBroadcast(true); });
 ui['station-logo'].addEventListener('error', () => { ui['station-logo'].hidden = true; });
 document.addEventListener('visibilitychange', () => {
   finishPlaybackFade();
   if (document.hidden) {
+    finishDeparture();
     setTuningNoise(false, 60);
     releaseLoadingStationPreviews();
   }
@@ -1041,7 +1511,8 @@ window.radioDeck = {
     radioDeckActive = selected;
     if (selected) {
       setRadioMediaActions();
-      if (resumeRadio) togglePower();
+      if (resumeRadio && !stations.length) resumeFromEmpty = true;
+      else if (resumeRadio) togglePower();
       else {
         updateMediaSession();
         preloadInitialStation();
@@ -1074,6 +1545,12 @@ document.addEventListener('keydown', event => {
     actions[event.key]();
   }
 });
+
+// No zooming. iPhones ignore the viewport setting, so pinches are also cancelled here.
+const blockZoom = event => { if (event.cancelable) event.preventDefault(); };
+for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, blockZoom, { passive: false });
+document.addEventListener('touchmove', event => { if (event.touches.length > 1) blockZoom(event); }, { passive: false });
+document.addEventListener('wheel', event => { if (event.ctrlKey) blockZoom(event); }, { passive: false });
 
 displayStatus('Radio off');
 displayGame();

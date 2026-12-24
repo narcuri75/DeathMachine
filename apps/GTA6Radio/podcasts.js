@@ -51,9 +51,20 @@
   const storageKey = 'gta6-radio-podcast-position';
   let bookmark;
   try { bookmark = JSON.parse(localStorage.getItem(storageKey)); } catch {}
+  // Bookmarks saved by earlier versions hold only the latest episode.
+  const positions = { ...bookmark?.positions };
+  if (bookmark?.key && !(bookmark.key in positions)) positions[bookmark.key] = bookmark.position;
+  // Stopping this close to the end counts as finished, so the episode starts over next time.
+  const finishedMargin = 1;
+  const saveInterval = 5;
+  // How long to wait for sound before asking for the stream again. A connection that is still delivering data
+  // gets longer, because starting over would throw away what it has loaded.
+  const signalTimeouts = [5000, 10000, 20000, 30000];
+  const slowSignalFactor = 3;
+  const signalQuietTime = 1500;
   let index = Math.max(0, catalog.findIndex(episode => episode.key === bookmark?.key));
-  let pendingPosition = catalog[index].key === bookmark?.key && Number.isFinite(bookmark?.position) ?
-    Math.max(0, Math.min(catalog[index].duration, bookmark.position)) : 0;
+  let pendingPosition = savedPosition(catalog[index]);
+  let lastSaved = pendingPosition;
   let podcastSelected = false;
   let wantsPlayback = false;
   let resumeOnReturn = false;
@@ -61,6 +72,16 @@
   let currentButton;
   let queuedSeek;
   let seekTimer;
+  let failures = 0;
+  let retryAt;
+  let progressAt = 0;
+  let dataAt = 0;
+  let lastPosition = 0;
+
+  function savedPosition(episode) {
+    const value = positions[episode.key];
+    return Number.isFinite(value) && value > 0 && value < episode.duration - finishedMargin ? value : 0;
+  }
 
   function clock(seconds) {
     const value = Math.floor(seconds);
@@ -72,7 +93,10 @@
   }
 
   function savePosition() {
-    try { localStorage.setItem(storageKey, JSON.stringify({ key: catalog[index].key, position: position() })); } catch {}
+    const { key } = catalog[index];
+    lastSaved = position();
+    positions[key] = lastSaved;
+    try { localStorage.setItem(storageKey, JSON.stringify({ key, position: lastSaved, positions })); } catch {}
   }
 
   function updateTime() {
@@ -131,34 +155,99 @@
     clearTimeout(seekTimer);
     const offset = queuedSeek;
     queuedSeek = undefined;
+    if (audio.error) {
+      pendingPosition = offset;
+      return;
+    }
     audio.currentTime = offset;
+    watchFrom(offset);
+  }
+
+  function watchFrom(offset) {
+    lastPosition = offset;
+    progressAt = dataAt = performance.now();
+  }
+
+  // Loads the episode at the current position. A fresh address avoids reusing a broken connection.
+  function loadEpisode(fresh) {
+    pendingPosition = position();
+    clearTimeout(seekTimer);
+    queuedSeek = undefined;
+    audio.src = mediaBase + catalog[index].key + '.ogg' + (fresh ? '?radio_retry=' + Date.now() : '');
+  }
+
+  function startPlayback() {
+    const request = ++playRequest;
+    retryAt = undefined;
+    watchFrom(position());
+    setStatus(failures > 1 ? 'Signal lost' : 'Buffering');
+    audio.play().catch(error => {
+      // An interrupted start is handled by the pause event.
+      if (request !== playRequest || error.name === 'AbortError') return;
+      if (error.name === 'NotAllowedError') stoppedOutside();
+      else retryLater();
+    });
+  }
+
+  function reconnect() {
+    failures++;
+    loadEpisode(true);
+    startPlayback();
+  }
+
+  function retryLater() {
+    if (!wantsPlayback || retryAt !== undefined) return;
+    retryAt = performance.now() + (failures === 0 ? 350 : Math.min(15000, 4000 * failures));
+    setStatus(failures > 0 ? 'Signal lost' : 'Buffering');
+    savePosition();
+  }
+
+  // The browser, the system or another app stopped the episode, so the button has to offer Play again.
+  function stoppedOutside() {
+    playRequest++;
+    wantsPlayback = false;
+    retryAt = undefined;
+    failures = 0;
+    setStatus('Standby');
+    savePosition();
+  }
+
+  function checkSignal() {
+    if (!wantsPlayback) return;
+    const now = performance.now();
+    if (retryAt !== undefined) {
+      if (now >= retryAt) reconnect();
+      return;
+    }
+    if (audio.paused || audio.ended || queuedSeek !== undefined) return;
+    if (pendingPosition === undefined && !audio.seeking && Math.abs(audio.currentTime - lastPosition) > 0.02) {
+      lastPosition = audio.currentTime;
+      progressAt = now;
+      failures = 0;
+      return;
+    }
+    const limit = signalTimeouts[Math.min(failures, signalTimeouts.length - 1)];
+    const waited = now - progressAt;
+    if (waited >= limit && (now - dataAt >= signalQuietTime || waited >= limit * slowSignalFactor)) reconnect();
   }
 
   function playEpisode() {
     if (!podcastSelected || wantsPlayback) return;
     if (pendingPosition >= catalog[index].duration - 0.25) pendingPosition = 0;
     wantsPlayback = true;
-    const request = ++playRequest;
+    failures = 0;
     if (navigator.audioSession) {
       try { navigator.audioSession.type = 'playback'; } catch {}
     }
-    if (audio.error) {
-      pendingPosition = position();
-      audio.src = mediaBase + catalog[index].key + '.ogg?radio_retry=' + Date.now();
-    } else if (!audio.src) {
-      audio.src = mediaBase + catalog[index].key + '.ogg';
-    } else if (audio.ended) audio.currentTime = 0;
-    setStatus('Buffering');
-    audio.play().catch(() => {
-      if (request !== playRequest) return;
-      wantsPlayback = false;
-      setStatus('Audio unavailable');
-    });
+    if (audio.error || !audio.src) loadEpisode(Boolean(audio.error));
+    else if (audio.ended) audio.currentTime = 0;
+    startPlayback();
   }
 
   function pauseEpisode() {
     playRequest++;
     wantsPlayback = false;
+    retryAt = undefined;
     applySeek();
     audio.pause();
     setStatus('Standby');
@@ -169,7 +258,7 @@
     if (index !== nextIndex) {
       pauseEpisode();
       index = nextIndex;
-      pendingPosition = 0;
+      pendingPosition = savedPosition(catalog[index]);
       audio.removeAttribute('src');
       audio.load();
       updateEpisode();
@@ -266,25 +355,44 @@
     }
     updateTime();
   });
-  audio.addEventListener('timeupdate', updateTime);
+  audio.addEventListener('timeupdate', () => {
+    updateTime();
+    // The car can close the page without warning, so the place is also saved along the way.
+    if (wantsPlayback && Math.abs(position() - lastSaved) >= saveInterval) savePosition();
+  });
+  audio.addEventListener('progress', () => { dataAt = performance.now(); });
   audio.addEventListener('waiting', () => { if (wantsPlayback) setStatus('Buffering'); });
-  audio.addEventListener('playing', () => { if (wantsPlayback) setStatus('Playing'); });
+  audio.addEventListener('playing', () => {
+    if (audio.paused) return;
+    if (!podcastSelected) {
+      audio.pause();
+      return;
+    }
+    // The system can also resume an episode it interrupted.
+    if (!wantsPlayback) watchFrom(audio.currentTime);
+    wantsPlayback = true;
+    setStatus('Playing');
+  });
   audio.addEventListener('seeked', () => {
     if (wantsPlayback && !audio.paused && audio.readyState >= 3) setStatus('Playing');
   });
-  audio.addEventListener('pause', () => { if (!wantsPlayback && audio.paused) savePosition(); });
+  audio.addEventListener('pause', () => {
+    if (!audio.paused || audio.ended) return;
+    if (!wantsPlayback) savePosition();
+    else if (retryAt === undefined) stoppedOutside();
+  });
   audio.addEventListener('ended', () => {
     wantsPlayback = false;
     setStatus('Finished');
     savePosition();
   });
   audio.addEventListener('error', () => {
-    if (!wantsPlayback) return;
-    wantsPlayback = false;
-    setStatus('Audio unavailable');
+    console.warn('Podcast audio failed', audio.error?.code, audio.error?.message);
+    retryLater();
   });
   window.addEventListener('pagehide', savePosition);
   updateEpisode();
   updateVolume();
   updateAvailability();
+  setInterval(checkSignal, 250);
 })();

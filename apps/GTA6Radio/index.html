@@ -2,24 +2,25 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data: https://leonidapedia.wiki; media-src https://leonidapedia.wiki https://audio.gtamusic.fun; connect-src https://leonidapedia.wiki; worker-src 'self'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data: https://leonidapedia.wiki; media-src https://leonidapedia.wiki https://audio.gtamusic.fun https://gtaradio.online; connect-src 'self' https://leonidapedia.wiki; worker-src 'self'; base-uri 'none'">
   <title>GTA 6 Radio</title>
-  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="icon" type="image/png" href="favicon.png?v=2">
   <link rel="preconnect" href="https://leonidapedia.wiki">
   <link rel="preconnect" href="https://audio.gtamusic.fun">
-  <link rel="stylesheet" href="radio.css?v=9">
+  <link rel="stylesheet" href="radio.css?v=11">
   <script src="defaults.js?v=2" defer></script>
   <script src="stations.js" defer></script>
-  <script src="older-stations.js" defer></script>
+  <script src="older-stations.js?v=2" defer></script>
   <script src="older-logos.js" defer></script>
   <script src="broadcast.js?v=3" defer></script>
-  <script src="radio.js?v=23" defer></script>
-  <script src="podcasts.js?v=4" defer></script>
+  <script src="radio.js?v=28" defer></script>
+  <script src="podcasts.js?v=5" defer></script>
 </head>
 <body>
   <main class="deck-player" aria-label="GTA radio">
   <div class="game-picker" role="group" aria-label="Game">
+    <button type="button" data-game="fav" class="favorites-button" aria-label="Favorite stations" title="Favorite stations" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z"/></svg></button>
     <button type="button" data-game="gta3" aria-label="GTA 3" title="GTA 3" aria-pressed="false"><img src="game-gta3.webp" alt=""></button>
     <button type="button" data-game="vc" aria-label="GTA Vice City" title="GTA Vice City" aria-pressed="false"><img src="game-vc.webp" alt=""></button>
     <button type="button" data-game="sa" aria-label="GTA San Andreas" title="GTA San Andreas" aria-pressed="false"><img src="game-sa.webp" alt=""></button>
@@ -51,6 +52,7 @@
             </div>
           </div>
         </div>
+        <button id="favorite" class="favorite" type="button" aria-label="Favorite this station" title="Add to favorites" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z"/></svg></button>
         <img id="station-logo" alt="" hidden>
       </div>
       <div class="dial" aria-hidden="true"><div id="needle"></div></div>
