@@ -8,13 +8,13 @@
   <link rel="icon" type="image/png" href="favicon.png?v=2">
   <link rel="preconnect" href="https://leonidapedia.wiki">
   <link rel="preconnect" href="https://audio.gtamusic.fun">
-  <link rel="stylesheet" href="radio.css?v=11">
+  <link rel="stylesheet" href="radio.css?v=13">
   <script src="defaults.js?v=2" defer></script>
   <script src="stations.js" defer></script>
   <script src="older-stations.js?v=2" defer></script>
   <script src="older-logos.js" defer></script>
   <script src="broadcast.js?v=3" defer></script>
-  <script src="radio.js?v=28" defer></script>
+  <script src="radio.js?v=29" defer></script>
   <script src="podcasts.js?v=5" defer></script>
 </head>
 <body>
@@ -66,11 +66,11 @@
     <div class="controls">
       <div class="control-group" role="group" aria-label="Seek">
         <button id="prev" type="button" title="Previous station (Left arrow)" aria-label="Seek left" disabled>
-          <span class="arrows" aria-hidden="true">◀◀</span>
+          <span class="icon icon-back" aria-hidden="true"></span>
         </button>
         <span class="control-label">SEEK</span>
         <button id="next" type="button" title="Next station (Right arrow)" aria-label="Seek right" disabled>
-          <span class="arrows" aria-hidden="true">▶▶</span>
+          <span class="icon icon-forward" aria-hidden="true"></span>
         </button>
       </div>
       <button id="power" class="power" type="button" aria-label="Power" aria-pressed="false" title="Power" disabled>
@@ -84,9 +84,9 @@
     </div>
 
     <footer class="footer">
-      <a id="source" href="https://leonidapedia.wiki/radio/" target="_blank" rel="noopener noreferrer">Station audio from LeonidaPedia ↗</a>
+      <a id="source" class="external" href="https://leonidapedia.wiki/radio/" target="_blank" rel="noopener noreferrer">Station audio from LeonidaPedia</a>
       <button id="retry" class="text-button" type="button" hidden>Retry audio</button>
-      <a class="projects-link" href="../../index.html#experiments">← Back to Projects</a>
+      <a class="projects-link" href="../../index.html#experiments">Back to Projects</a>
     </footer>
     </div>
   </section>
@@ -115,8 +115,8 @@
       </section>
       <div class="controls podcast-transport">
         <div class="control-group" role="group" aria-label="Skip within episode">
-          <button id="podcast-back" type="button" aria-label="Rewind 15 seconds"><span aria-hidden="true">↶ 15</span></button>
-          <button id="podcast-forward" type="button" aria-label="Fast-forward 15 seconds"><span aria-hidden="true">15 ↷</span></button>
+          <button id="podcast-back" type="button" aria-label="Rewind 15 seconds"><span class="skip" aria-hidden="true"><span class="icon icon-rewind"></span>15</span></button>
+          <button id="podcast-forward" type="button" aria-label="Fast-forward 15 seconds"><span class="skip" aria-hidden="true">15<span class="icon icon-skip"></span></span></button>
         </div>
         <div class="control-group" role="group" aria-label="Volume">
           <button id="podcast-quieter" class="volume" type="button" aria-label="Decrease podcast volume">−</button>
@@ -125,8 +125,8 @@
         </div>
       </div>
       <footer class="footer">
-        <a href="https://leonidapedia.wiki/radio/podcasts" target="_blank" rel="noopener noreferrer">Podcast library ↗</a>
-        <a class="projects-link" href="../../index.html#experiments">← Back to Projects</a>
+        <a class="external" href="https://leonidapedia.wiki/radio/podcasts" target="_blank" rel="noopener noreferrer">Podcast library</a>
+        <a class="projects-link" href="../../index.html#experiments">Back to Projects</a>
       </footer>
     </div>
   </section>

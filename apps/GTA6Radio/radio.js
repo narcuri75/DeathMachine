@@ -595,7 +595,7 @@ function displayEmpty() {
 
 function displaySource() {
   const { source, slug } = playingStation();
-  ui.source.textContent = 'Station audio from ' + source.name + ' \u2197';
+  ui.source.textContent = 'Station audio from ' + source.name;
   ui.source.href = onBackup ? backupAudio : tunedStation.home.page + slug;
 }
 

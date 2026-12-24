@@ -12,6 +12,9 @@
 html, body {
   width: 100%;
   height: 100%;
+  /* iPhones otherwise enlarge long lines, such as the scrolling song name. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   touch-action: pan-y;
   overscroll-behavior: none;
   overflow: hidden;
@@ -109,6 +112,8 @@ body {
 /* Hidden rather than removed, so the radio keeps its place when the game changes. */
 .radio-only .podcast-deck { opacity: 0; visibility: hidden; }
 .radio-only .deck-hint { visibility: hidden; }
+/* No podcast deck peeking out on the right, so center the radio on its own. */
+.radio-only.deck-player { translate: var(--center, 13px) 0; }
 .deck [inert] { pointer-events: none; }
 .deck-switch {
   position: absolute;
@@ -328,17 +333,19 @@ body {
   min-width: 0;
   container-type: inline-size;
   display: grid;
-  grid-template: 32px 18px / minmax(0, 1fr);
+  grid-template: 32px minmax(18px, auto) / minmax(0, 1fr);
   row-gap: 5px;
 }
 
 .track-marquee {
   min-width: 0;
   contain: inline-size;
-  overflow: clip;
+  /* Cut off the sides only, never the bottom of the letters. */
+  overflow: hidden;
+  overflow: clip visible;
   color: var(--amber-muted);
   font-size: 13px;
-  line-height: 18px;
+  line-height: 1.385;
 }
 
 .marquee-strip { display: flex; gap: 32px; }
@@ -414,7 +421,23 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--amber); outline
 .controls .power[aria-pressed="true"] { color: var(--amber); border-color: #a96d42; box-shadow: 0 2px #080809, inset 0 0 12px #ff9e4d28; }
 .power-icon { width: 19px; height: 19px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; position: relative; }
 .power-icon::after { content: ""; position: absolute; top: -4px; left: 7px; width: 2px; height: 10px; border-radius: 2px; background: currentColor; }
-.arrows { font-size: 13px; letter-spacing: -.16em; padding-right: 2px; }
+/* Drawn icons. Arrow characters turn into emojis on iPhones, so none are used as text. */
+.icon, .external::after, .projects-link::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+.icon-back, .icon-forward { width: 1.7em; font-size: 13px; --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 14'%3E%3Cpath  d='M0 0L12 7 0 14zM12 0L24 7 12 14z'/%3E%3C/svg%3E"); }
+.icon-back, .icon-rewind { transform: scaleX(-1); }
+.icon-rewind, .icon-skip { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' d='M20 4v6h-6M20 10a8.5 8.5 0 1 0 .3 5'/%3E%3C/svg%3E"); }
+.skip { display: inline-flex; align-items: center; gap: .4em; }
+.external::after, .projects-link::before { width: .8em; height: .8em; vertical-align: -.05em; }
+.external::after { margin-left: .35em; --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' d='M5 19L19 5M8 5h11v11'/%3E%3C/svg%3E"); }
+.projects-link::before { margin-right: .35em; --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' d='M21 12H3M10 5l-7 7 7 7'/%3E%3C/svg%3E"); }
 .volume { font-size: 25px; font-weight: 350; }
 .control-label { color: #c4b9ac; font: 11px var(--mono); letter-spacing: .08em; }
 
@@ -426,6 +449,7 @@ a, .text-button { color: #cfc3b6; }
 a:hover, .text-button:hover { color: var(--amber); }
 
 @media (max-width: 465px) {
+  :root { --center: 6.5px; }
   body { padding: 12px; }
   .deck-stack, .game-picker { padding-right: 13px; }
   .game-picker { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-bottom: 10px; }
@@ -480,7 +504,7 @@ a:hover, .text-button:hover { color: var(--amber); }
 /* Roomy windows, such as the Tesla browser or a PC: the player grows with the window.
    --u is about 1% of the player's width. It stops at 12px so big monitors don't get a giant radio. */
 @media (min-width: 700px) and (min-height: 541px) {
-  :root { --u: min(1vw, 1.35vh, 12px); }
+  :root { --u: min(1vw, 1.35vh, 12px); --center: calc(1.5 * var(--u)); }
   body { padding: 0; }
   .deck-player {
     display: grid;
@@ -532,7 +556,7 @@ a:hover, .text-button:hover { color: var(--amber); }
   .controls .power { width: calc(11 * var(--u)); height: calc(11 * var(--u)); border-radius: 50%; }
   .power-icon { width: calc(3.8 * var(--u)); height: calc(3.8 * var(--u)); border-width: calc(.42 * var(--u)); }
   .power-icon::after { top: calc(-.9 * var(--u)); left: 50%; width: calc(.42 * var(--u)); height: calc(2 * var(--u)); transform: translateX(-50%); }
-  .arrows { font-size: calc(3 * var(--u)); }
+  .icon-back, .icon-forward { font-size: calc(3 * var(--u)); }
   .volume { font-size: calc(5.4 * var(--u)); }
   .control-label { font-size: calc(1.7 * var(--u)); }
   .footer { margin-top: 0; font-size: calc(1.45 * var(--u)); }
