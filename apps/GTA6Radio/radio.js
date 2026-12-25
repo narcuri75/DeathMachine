@@ -55,10 +55,15 @@ const gameButtons = [...document.querySelectorAll('[data-game]')];
 let saved;
 try { saved = JSON.parse(localStorage.getItem(storageKey)); } catch {}
 const defaults = window.radioDefaults || {};
-// Keep one user-authorized native media element across recordings on iOS.
+// iPhones only play through elements that the listener's tap has unlocked. Songs on one station share an element.
+// The first tap also unlocks a few spare ones, which get the next stations ready.
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const mobileAudio = ios ? new Audio() : undefined;
+let mobileAudio = ios ? new Audio() : undefined;
+const firstMobileAudio = mobileAudio;
+const spareAudioCount = 4;
+let spareAudio = [];
+let sparesAllowed = ios;
 // Apple's player stops to buffer again whenever the playback speed changes.
 const fixedSpeed = ios || /^Apple/.test(navigator.vendor);
 const mediaSession = navigator.mediaSession;
@@ -78,8 +83,8 @@ let hasUsedPower = false;
 let tuningStation = false;
 let active;
 let standby;
-let warmStation;
-let alternateWarmStation;
+let previews = [];
+let changedStationAt = -Infinity;
 let recentStation;
 let seekDirection = 1;
 let seekHover;
@@ -97,13 +102,20 @@ let notice = '';
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const preloadWindow = 30;
 const preloadHeadroom = 6;
-const neighborHeadroom = 20;
-const neighborReleaseHeadroom = 8;
+// How much the current station has to hold before the next ones may load, and when they have to stop again.
+const previewHeadroom = 5;
+const slowPreviewHeadroom = 20;
+const previewReleaseHeadroom = 3;
+const quickLoadingRate = 4;
+const previewTimeout = 10000;
+const previewRetryDelay = 10000;
+// A station that is ready may start this many seconds behind the broadcast clock.
+const previewMaximumLag = 25;
+const previewRefreshLag = 15;
+const previewRefreshPeriod = 60000;
 const shortRecordingLimit = 6;
-const alternateHeadroom = 25;
 const seekHoverDelayMs = 150;
 const minimumPreloadHeadroom = 3;
-const networkIdle = 1;
 const networkLoading = 2;
 // How long to wait for sound before checking the connection. Asking for the stream again throws away what a
 // slow connection has loaded, so that only happens when nothing arrives and a new request could do better.
@@ -132,8 +144,6 @@ const slowLeadInSeconds = 10;
 const slowLeadInWait = 15;
 const handoffBufferWaitLimit = 2000;
 const recentStationLifetime = 30000;
-const initialMetadataLifetime = 15000;
-const nearbySeekRetargetDistance = 10;
 const boundaryPreloadLeadMs = 5000;
 const boundaryPreloadDelayMs = 1200;
 const boundaryHoldMs = 2500;
@@ -420,7 +430,7 @@ function signalLevel(fade, strength) {
 function setAudioLevel(audio, level) {
   audio.volume = volume / 100 * level;
   // iPhones ignore the volume set here, so there the station cuts in and out instead.
-  if (audio === mobileAudio) audio.muted = level < 0.35;
+  if (ios) audio.muted = level < 0.35;
 }
 
 function applyPlaybackVolume(request) {
@@ -456,13 +466,13 @@ function fadeInPlayback(request) {
   applyPlaybackVolume(request);
 }
 
-// The old station plays on while it fades. The next one is already loading, except on iPhones, which have
-// a single player for both.
+// The old station plays on while it fades. The next one is already loading, except on an iPhone without a
+// spare element.
 function startDeparture(request, station) {
   finishDeparture();
   const { audio } = request;
   const startedAt = performance.now();
-  const departure = { request, station, audio, level: audio === mobileAudio ? 1 : Math.min(1, audio.volume * 100 / volume) };
+  const departure = { request, station, audio, level: ios ? 1 : Math.min(1, audio.volume * 100 / volume) };
   departing = departure;
   departure.timer = setInterval(() => {
     const strength = 1 - (performance.now() - startedAt) / departureMs;
@@ -484,7 +494,7 @@ function finishDeparture() {
     audio.muted = true;
     loadNext?.();
   } else {
-    audio.volume = 0;
+    setAudioLevel(audio, 0);
     retireAudio(request, station);
   }
 }
@@ -691,6 +701,19 @@ function unloadAudio(audio) {
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
+  if (sparesAllowed && audio !== mobileAudio && !spareAudio.includes(audio)) spareAudio.push(audio);
+}
+
+function takeAudio() {
+  return ios ? spareAudio.pop() : new Audio();
+}
+
+function unlockSpareAudio() {
+  while (spareAudio.length < spareAudioCount) {
+    const audio = new Audio();
+    audio.load();
+    spareAudio.push(audio);
+  }
 }
 
 function releaseAudio(station) {
@@ -709,7 +732,7 @@ function releaseAudio(station) {
 function retireAudio(request, station) {
   const { audio } = request;
   if (audio === mobileAudio && powered) return;
-  if (station && request.heard && !request.failed && !audio.error && !audio.ended &&
+  if (!ios && station && request.heard && !request.failed && !audio.error && !audio.ended &&
     !audio.seeking && audio.networkState !== networkLoading) {
     const now = Date.now();
     const entry = selection(station, now, startedAt, false);
@@ -721,6 +744,17 @@ function retireAudio(request, station) {
       recentStation = { station, entry, audio, expiresAt: now + recentStationLifetime };
       return;
     }
+  }
+  // The station just left is the one behind the other seek button, so it stays ready.
+  // While it is loading it would slow down the new one, unless that has what it needs.
+  const idle = audio.networkState !== networkLoading || active?.audio.readyState >= 3;
+  if (powered && idle && request.heard && !request.failed && !audio.error && !audio.ended &&
+    wantedPreviews().includes(request.station) && !previews.some(preview => preview.station === request.station)) {
+    audio.pause();
+    audio.preload = 'metadata';
+    previews.push({ station: request.station, entry: request.entry, audio,
+      listeners: new AbortController(), startedAt: performance.now() });
+    return;
   }
   unloadAudio(audio);
 }
@@ -740,44 +774,84 @@ function releaseFollowing() {
   unloadAudio(audio);
 }
 
-function releaseWarmStation() {
-  if (!warmStation) return;
-  const audio = warmStation.audio;
-  warmStation = undefined;
-  unloadAudio(audio);
+function releasePreviews(unwanted = () => true) {
+  const released = previews.filter(unwanted);
+  previews = previews.filter(preview => !released.includes(preview));
+  for (const { audio, listeners } of released) {
+    listeners.abort();
+    unloadAudio(audio);
+  }
 }
 
-function releaseAlternateWarmStation() {
-  if (!alternateWarmStation) return;
-  const { audio } = alternateWarmStation;
-  alternateWarmStation = undefined;
-  unloadAudio(audio);
+function previewLoading({ audio, startedAt: since }) {
+  return (audio.seeking || audio.readyState < 2) && performance.now() - since < previewTimeout;
 }
 
-function stationMatches(preview, station, entry) {
-  return preview?.station === station && sameSlot(preview.entry, entry);
-}
-
-function createStationPreview(station, entry, expiresAt) {
-  const audio = new Audio();
+// Loads what a station needs to start quickly: its index and a little audio at the current position.
+function previewStation(station) {
+  const audio = takeAudio();
+  if (!audio) return;
+  const entry = selection(station, Date.now(), startedAt, false);
+  const listeners = new AbortController();
+  const preview = { station, entry, audio, listeners, startedAt: performance.now() };
+  audio.addEventListener('loadedmetadata', () => findPreviewPosition(preview), { signal: listeners.signal });
   audio.preload = 'metadata';
+  previews.push(preview);
   loadAudio(audio, entry.track);
-  return { station, entry, audio, expiresAt };
 }
 
-function preloadStationMetadata(station, entry, expiresAt) {
-  releaseWarmStation();
-  warmStation = createStationPreview(station, entry, expiresAt);
+function findPreviewPosition({ station, entry, audio }) {
+  const current = selection(station, Date.now(), startedAt, false);
+  if (sameSlot(current, entry) && current.offset > 0.25 && current.offset < audio.duration - 0.15)
+    audio.currentTime = current.offset;
 }
 
-function preloadInitialStation() {
-  if (!radioDeckActive || ios || hasUsedPower || document.hidden || navigator.connection?.saveData) return;
-  const station = currentStation();
-  if (!station) return;
+function wantedPreviews() {
+  if (!radioDeckActive || document.hidden || navigator.connection?.saveData || !stations.length) return [];
+  if (!powered) return ios || hasUsedPower ? [] : [playingStation()];
+  const direction = seekHover && performance.now() - seekHover.enteredAt >= seekHoverDelayMs ?
+    seekHover.direction : seekDirection;
+  const wanted = [1, 2, -1].map(step => stations.at((index + step * direction) % stations.length));
+  return [...new Set(wanted)].filter(station => station !== currentStation() && station !== recentStation?.station)
+    .map(station => station.backup && sourceFailing(station) && !sourceFailing(station.backup) ? station.backup : station);
+}
+
+// The next stations never get to compete with the one being heard.
+function roomForPreviews(request) {
+  const { audio } = request;
+  if (request.failed || request.held || standby?.audio.networkState === networkLoading) return false;
+  // Short recordings have a small index, so on GTA 6 the next stations can load alongside.
+  if (!request.heard) return !request.track.cues && request.preparedAt !== undefined && !audio.seeking;
+  const ahead = bufferedAhead(audio);
+  if (ahead < 0.5 && audio.readyState === 4) return true;
+  if (ahead < previewReleaseHeadroom && !hasAudioAhead(audio, previewReleaseHeadroom)) {
+    releasePreviews(previewLoading);
+    return false;
+  }
+  const loaded = audio.currentTime + ahead - request.loadedFrom;
+  if (loaded >= quickLoadingRate * (performance.now() - request.loadingSince) / 1000) request.quick = true;
+  return hasAudioAhead(audio, request.quick ? previewHeadroom : slowPreviewHeadroom);
+}
+
+function updatePreviews() {
   const now = Date.now();
-  const entry = selection(station, now, startedAt, false);
-  if (warmStation?.station === station && sameSlot(warmStation.entry, entry) && !warmStation.audio.error) return;
-  preloadStationMetadata(station, entry, now + initialMetadataLifetime);
+  const wanted = wantedPreviews();
+  releasePreviews(({ station, entry, audio }) => {
+    if (audio.error) station.previewFailedAt = now;
+    return audio.error || !wanted.includes(station) || !sameSlot(entry, selection(station, now, startedAt, false));
+  });
+  if (powered && !(active && roomForPreviews(active))) return;
+  if (performance.now() - changedStationAt < previewRefreshPeriod) {
+    for (const preview of previews) {
+      if (!previewLoading(preview) && preview.audio.readyState >= 2 &&
+        selection(preview.station, now, startedAt, false).offset - preview.audio.currentTime > previewRefreshLag)
+        findPreviewPosition(preview);
+    }
+  }
+  if (previews.some(previewLoading)) return;
+  const missing = wanted.find(station => !(now - station.previewFailedAt < previewRetryDelay) &&
+    !previews.some(preview => preview.station === station));
+  if (missing) previewStation(missing);
 }
 
 function releaseRecentStation() {
@@ -795,13 +869,8 @@ function canReuseRecentStation(station, entry) {
     hasAudioAhead(audio, tuningLeadInSeconds, entry.offset);
 }
 
-function releaseLoadingStationPreviews() {
-  if (warmStation?.audio.networkState === networkLoading) releaseWarmStation();
-  if (alternateWarmStation?.audio.networkState === networkLoading) releaseAlternateWarmStation();
-}
-
 function suspendLookahead() {
-  releaseLoadingStationPreviews();
+  releasePreviews(previewLoading);
   if (standby?.audio.networkState === networkLoading) releaseStandby();
   else if (standby?.following?.audio.networkState === networkLoading) releaseFollowing();
 }
@@ -823,7 +892,7 @@ function preloadAfterShortRecording(station, next) {
 
   const { track } = selection(station, next.endsAt, startedAt, false);
   if (track === next.track) return;
-  releaseLoadingStationPreviews();
+  releasePreviews(previewLoading);
   standby.following = preloadRecording(track);
 }
 
@@ -848,67 +917,9 @@ function preloadNext(station, request) {
     preloadAfterShortRecording(station, next);
     return;
   }
-  releaseLoadingStationPreviews();
+  releasePreviews(previewLoading);
   releaseStandby();
   standby = preloadRecording(next.track);
-}
-
-function preloadAlternateStation(direction) {
-  const station = stations[(index - direction + stations.length) % stations.length];
-  const entry = selection(station, Date.now(), startedAt, false);
-  if (stationMatches(alternateWarmStation, station, entry) || canReuseRecentStation(station, entry)) return;
-  releaseAlternateWarmStation();
-  alternateWarmStation = createStationPreview(station, entry);
-}
-
-function preloadNearby(request) {
-  if (ios || document.hidden) return;
-  const { audio } = request;
-  const ahead = bufferedAhead(audio);
-  // The neighboring stations never get to compete with the one being heard.
-  if (ahead < neighborReleaseHeadroom) {
-    releaseLoadingStationPreviews();
-    return;
-  }
-  if (audio.networkState === networkLoading && warmStation?.audio.networkState === networkLoading &&
-    alternateWarmStation?.audio.networkState === networkLoading) releaseAlternateWarmStation();
-  if (stations.length < 2 || audio.readyState < 3 || audio.currentTime - request.firstPosition < 0.2 ||
-    ahead < neighborHeadroom || secondsLeft(request) < preloadWindow ||
-    standby?.following?.audio.networkState === networkLoading ||
-    (standby && !standby.audio.error &&
-      (standby.audio.readyState < 3 || standby.audio.networkState === networkLoading))) return;
-
-  const direction = seekHover && performance.now() - seekHover.enteredAt >= seekHoverDelayMs ?
-    seekHover.direction : seekDirection;
-  const station = stations[(index + direction + stations.length) % stations.length];
-  const entry = selection(station, Date.now(), startedAt, false);
-  if (canReuseRecentStation(station, entry)) return;
-  if (stationMatches(alternateWarmStation, station, entry) && !alternateWarmStation.audio.error) {
-    if (warmStation?.audio.networkState === networkLoading) releaseWarmStation();
-    [warmStation, alternateWarmStation] = [alternateWarmStation, warmStation];
-  }
-  if (stationMatches(warmStation, station, entry)) {
-    const candidate = warmStation;
-    const upcoming = candidate.audio;
-    if (!candidate.preloadStarted && upcoming.readyState >= 1) {
-      if (alternateWarmStation?.audio.networkState === networkLoading) releaseAlternateWarmStation();
-      candidate.preloadStarted = true;
-      upcoming.preload = 'auto';
-      if (entry.offset > 0.25 && entry.offset < upcoming.duration - 0.15) {
-        try { upcoming.currentTime = entry.offset; }
-        catch { releaseWarmStation(); }
-      }
-    } else if (stations.length > 2 && ahead >= alternateHeadroom && !document.hidden &&
-      !navigator.connection?.saveData && !upcoming.error && upcoming.readyState >= 3 &&
-      (upcoming.networkState === networkIdle || audio.networkState === networkIdle)) {
-      preloadAlternateStation(direction);
-    }
-    return;
-  }
-
-  if (alternateWarmStation?.audio.networkState === networkLoading ||
-    alternateWarmStation?.station === station) releaseAlternateWarmStation();
-  preloadStationMetadata(station, entry);
 }
 
 function playbackError(request, { retryable = true, timedOut = false, sourceSilent = false } = {}) {
@@ -984,7 +995,7 @@ function markOnAir(request) {
   notice = '';
   displayLabel(labelAt(request.track, request.audio.currentTime));
   fadeInPlayback(request);
-  if (request.audio === mobileAudio && request.fadeTimer === undefined) mobileAudio.muted = false;
+  if (ios && request.fadeTimer === undefined) request.audio.muted = false;
   tuningStation = false;
   displayStatus('On air', true);
 }
@@ -992,7 +1003,7 @@ function markOnAir(request) {
 function finishPlaybackFade() {
   if (!active?.heard || active.fadeTimer === undefined) return;
   clearPlaybackFade(active);
-  if (active.audio === mobileAudio) mobileAudio.muted = false;
+  if (ios) active.audio.muted = false;
   applyPlaybackVolume(active);
 }
 
@@ -1049,7 +1060,7 @@ function canKeepPlaying(request) {
   request.readySince ??= now;
   if (!hasAudioAhead(audio, tuningLeadInSeconds)) {
     // Some browsers do not say how much they hold. Then their own "enough data" state has to do.
-    return audio.readyState === 4 && now - request.readySince >= (bufferedAhead(audio) < 0.5 ? 1500 : 6000);
+    return audio.readyState === 4 && now - request.readySince >= (bufferedAhead(audio) < 0.5 ? 600 : 6000);
   }
   const waited = (now - request.loadingSince) / 1000;
   const loaded = audio.currentTime + bufferedAhead(audio) - request.loadedFrom;
@@ -1116,7 +1127,7 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
   const fresh = failures > 0;
   let returningAudio;
   // Back to the station that is still fading out: free its player so it can be used again.
-  if (!ios && departing?.station === currentStation()) finishDeparture();
+  if (departing?.station === currentStation() && departing.audio !== mobileAudio) finishDeparture();
   if (!ios && !fresh && tuningStation && recentStation?.station === station) {
     if (canReuseRecentStation(station, entry)) {
       returningAudio = recentStation.audio;
@@ -1125,24 +1136,30 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
       releaseRecentStation();
     }
   }
-  releaseAudio(departingStation);
-  const nearby = tuningStation && !fresh && !returningAudio && [warmStation, alternateWarmStation]
-    .find(preview => stationMatches(preview, station, entry) && !preview.audio.error);
-  const nearbySeekPending = nearby?.preloadStarted && nearby.audio.seeking;
-  const next = !fresh && standby?.track === track && !standby.audio.error;
-  const audio = mobileAudio ?? returningAudio ?? nearby?.audio ?? (next ? standby.audio : new Audio());
-  if (tuningStation) {
-    if (nearby && nearby === warmStation) warmStation = undefined;
-    else releaseWarmStation();
-    if (nearby && nearby === alternateWarmStation) alternateWarmStation = undefined;
-    else releaseAlternateWarmStation();
+  const nearby = tuningStation && !fresh && !returningAudio && previews.find(preview =>
+    preview.station === station && sameSlot(preview.entry, entry) && !preview.audio.error);
+  if (nearby) {
+    nearby.listeners.abort();
+    previews = previews.filter(preview => preview !== nearby);
   }
+  const next = !fresh && standby?.track === track && !standby.audio.error;
+  let audio = returningAudio ?? nearby?.audio;
+  if (ios) {
+    // A station that is still being heard fades out on its own element while the new one loads on a spare.
+    const separate = departingStation && active?.heard && !document.hidden;
+    audio ??= (separate && takeAudio()) || mobileAudio;
+    mobileAudio = audio;
+  }
+  audio ??= next ? standby.audio : new Audio();
+  releaseAudio(departingStation);
+  // Unless this station is ready, whatever is still loading for the others has to make way.
+  if (tuningStation && !(nearby && audio.readyState >= 2)) releasePreviews(previewLoading);
   if (next && !nearby && !returningAudio) standby = standby.following;
   else if (standby?.track === track) releaseStandby();
   const listeners = new AbortController();
   const listen = (event, handler) => audio.addEventListener(event, handler, { signal: listeners.signal });
   const request = {
-    audio, track, rotation, entry, failures, listeners, started, progressAt: started, tuningMuted: tuningStation,
+    station, audio, track, rotation, entry, failures, listeners, started, progressAt: started, tuningMuted: tuningStation,
     resumeAt,
     checkAt: 0, lastPosition: 0, playRequested: false, played: false, failed: false
   };
@@ -1159,12 +1176,7 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
 
   function preparePlayback() {
     if (active !== request || request.failed || request.preparedAt !== undefined) return;
-    if (audio.seeking) {
-      if (!nearbySeekPending) return;
-      const destinationBuffered = hasAudioAhead(audio, tuningLeadInSeconds, entry.offset) && bufferedAhead(audio) === 0;
-      const preloadIsStale = Math.abs(audio.currentTime - entry.offset) >= nearbySeekRetargetDistance;
-      if (!destinationBuffered && !preloadIsStale) return;
-    }
+    if (audio.seeking) return;
     let startAt = resumeAt;
     if (startAt === undefined) {
       const current = selection(station, Date.now(), startedAt);
@@ -1172,8 +1184,10 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
         startAudio(station, current, { failures, started });
         return;
       }
-      // A pending preload may already cover the requested offset when its seek settles.
-      startAt = nearbySeekPending ? entry.offset : current.offset;
+      startAt = current.offset;
+      // Starting where the preview is beats loading another part of the recording.
+      if (nearby && audio.readyState >= 2 && audio.currentTime > 0 &&
+        Math.abs(current.offset - audio.currentTime) <= previewMaximumLag) startAt = audio.currentTime;
     }
     if (Number.isFinite(audio.duration) && startAt >= audio.duration - 0.15) {
       playbackError(request);
@@ -1184,6 +1198,21 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
     request.preparedAt = request.loadingSince = performance.now();
     request.startAt = request.loadedFrom = startAt;
     startWhenBuffered();
+  }
+
+  function playFailed(error) {
+    if (active !== request) return;
+    const refused = error.name === 'NotAllowedError';
+    if (refused && ios && audio !== firstMobileAudio) {
+      // This iPhone does not accept the spare elements, so go on with the one that was tapped first.
+      sparesAllowed = false;
+      releasePreviews();
+      spareAudio = [];
+      mobileAudio = firstMobileAudio;
+      startAudio(station, selection(station, Date.now(), startedAt), { failures, started });
+      return;
+    }
+    if (request.playRequested) playbackError(request, { retryable: !refused });
   }
 
   function startWhenBuffered() {
@@ -1198,21 +1227,10 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
     // The next song on the same station starts right away. Everything else needs a reserve first.
     const handoff = !tuningStation && !fresh;
     const leadIn = handoff ? 0.25 : tuningLeadInSeconds;
-    if (resumeAt === undefined && !request.aligned && !ios) {
-      const current = selection(station, Date.now(), startedAt, false);
-      if (sameSlot(current, entry) && current.offset - audio.currentTime >= 0.5 &&
-        hasAudioAhead(audio, leadIn, current.offset)) {
-        request.aligned = true;
-        request.startAt = current.offset;
-        try { audio.currentTime = current.offset; }
-        catch { playbackError(request); }
-        return;
-      }
-    }
     if (handoff ? !hasAudioAhead(audio, leadIn) && waited < handoffBufferWaitLimit : !canKeepPlaying(request)) return;
     request.playRequested = true;
     if (audio !== mobileAudio || audio.paused) {
-      audio.play().catch(error => playbackError(request, { retryable: error.name !== 'NotAllowedError' }));
+      audio.play().catch(playFailed);
     } else {
       onPlaying();
     }
@@ -1287,11 +1305,13 @@ function startAudio(station, entry, { failures = 0, departingStation, resumeAt, 
   audio.preload = 'auto';
   if (returningAudio || next || nearby) {
     if (audio.readyState >= 1) preparePlayback();
+    // On an iPhone this has to happen during the tap.
+    if (ios && audio.paused) audio.play().catch(playFailed);
   } else {
     const load = () => {
       if (active !== request) return;
       loadAudio(audio, track, fresh);
-      if (audio === mobileAudio) audio.play().catch(() => {});
+      if (ios) audio.play().catch(playFailed);
     };
     if (waitForDeparture) departing.loadNext = load;
     else load();
@@ -1384,7 +1404,8 @@ function prepareLiveTune(station, request, now) {
 function followBroadcast({ audio, entry, track }, now) {
   const expected = track.from + (now - entry.endsAt + track.end - track.start) / 1000;
   const drift = expected - audio.currentTime;
-  const rate = Math.abs(drift) < 0.20 ? 1 : 1 + Math.max(-0.04, Math.min(0.04, Math.round(drift * 6) / 100));
+  // A larger gap stays, because closing it would take minutes at the wrong speed.
+  const rate = Math.abs(drift) < 0.20 || Math.abs(drift) > 5 ? 1 : 1 + Math.max(-0.04, Math.min(0.04, Math.round(drift * 6) / 100));
   if (!audio.seeking && audio.playbackRate !== rate) audio.playbackRate = rate;
 }
 
@@ -1392,7 +1413,6 @@ function updateBroadcast(retry = false, departingStation) {
   const station = playingStation();
   if (!station) return;
   const now = Date.now();
-  if (warmStation?.expiresAt <= now) releaseWarmStation();
   if (recentStation && (now >= recentStation.expiresAt || recentStation.audio.error ||
     recentStation.audio.networkState === networkLoading)) releaseRecentStation();
   const slot = selection(station, now, startedAt);
@@ -1435,7 +1455,6 @@ function updateBroadcast(retry = false, departingStation) {
       if (!tuningStation && active.played && !active.failed && !active.held) {
         if (!fixedSpeed) followBroadcast(active, now);
         preloadNext(station, active);
-        preloadNearby(active);
       }
     }
   }
@@ -1465,16 +1484,13 @@ function seek(direction) {
     updateControls();
   }
   seekDirection = direction;
+  changedStationAt = performance.now();
   seekHover = undefined;
   tuningStation = powered;
   releaseStandby();
   displayStation();
   saveSettings();
   tuneAway(departingStation);
-  if (!powered) {
-    releaseWarmStation();
-    preloadInitialStation();
-  }
 }
 
 function selectGame(next) {
@@ -1496,13 +1512,12 @@ function selectGame(next) {
   game = next;
   ({ stations, index } = game);
   seekDirection = 1;
+  changedStationAt = performance.now();
   seekHover = undefined;
   if (shared < 0) {
     tuningStation = powered;
     releaseStandby();
   }
-  releaseWarmStation();
-  releaseAlternateWarmStation();
   if (!powered) {
     displayStatus('Radio off');
     displayTrack();
@@ -1518,7 +1533,6 @@ function selectGame(next) {
     if (shared < 0) tuneAway(departingStation);
     else updateBroadcast();
   }
-  if (!powered) preloadInitialStation();
   document.dispatchEvent(new Event('radiogamechange'));
 }
 
@@ -1550,8 +1564,7 @@ function togglePower() {
     releaseAudio();
     finishDeparture();
     releaseStandby();
-    releaseWarmStation();
-    releaseAlternateWarmStation();
+    releasePreviews();
     releaseRecentStation();
     displayTrack();
     updateMediaSession();
@@ -1587,7 +1600,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     finishDeparture();
     setTuningNoise(false, 60);
-    releaseLoadingStationPreviews();
+    releasePreviews();
   }
   updateBroadcast();
   if (!document.hidden && powered && active?.heard && active.audio.paused && !active.held && !active.audio.ended && !active.failed)
@@ -1625,14 +1638,11 @@ window.radioDeck = {
       setRadioMediaActions();
       if (resumeRadio && !stations.length) resumeFromEmpty = true;
       else if (resumeRadio) togglePower();
-      else {
-        updateMediaSession();
-        preloadInitialStation();
-      }
+      else updateMediaSession();
     } else {
       resumeRadio = powered;
       if (powered) togglePower();
-      else releaseWarmStation();
+      else releasePreviews();
     }
   },
   get volume() { return volume; },
@@ -1670,7 +1680,11 @@ displayStation();
 updateControls();
 updateBroadcast();
 saveSettings();
-setInterval(updateBroadcast, 250);
+if (ios) document.addEventListener('click', unlockSpareAudio, { once: true, capture: true });
 enableStreamingWorker()
   .catch(error => console.warn('Streaming service worker unavailable', error))
-  .then(preloadInitialStation);
+  .then(() => {
+    updatePreviews();
+    setInterval(updatePreviews, 250);
+  });
+setInterval(updateBroadcast, 250);
